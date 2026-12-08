@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: inspection-robot-web
+  datasource:
+    url: jdbc:sqlite:${robot.data-dir}/inspection_robot.db
+    driver-class-name: org.sqlite.JDBC
+  sql:
+    init:
+      mode: always
+  session:
+    timeout: 12h
+    redis:
+      namespace: inspection-robot:sessions
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+
+server:
+  address: 0.0.0.0
+  port: 8080
+
+robot:
+  workspace: ${ROBOT_WORKSPACE:/home/ubuntu/share/yuhesen/inspection_robot}
+  data-dir: ${ROBOT_DATA_DIR:./data}
+  gateway-url: http://127.0.0.1:8765
+  admin-password: ${ADMIN_PASSWORD:admin123}
