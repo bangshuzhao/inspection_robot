@@ -1,0 +1,73 @@
+yesense_pub:
+  ros__parameters:
+    serial_port: /dev/wheeltec_IMU
+    baud_rate: 460800
+    frame_id: imu_link
+    driver_type: ros_serial
+    imu_topic_ros: imu/data_raw
+    # run04: IMU header trails the equivalent C32 motion by 8.3 ms.
+    imu_stamp_offset_sec: -0.0083
+    imu_topic: imu_data
+    publish_tf: false
+
+/camera/camera:
+  ros__parameters:
+    camera_name: camera
+    serial_number: '20021230316'
+    device_num: 1
+    connection_delay: 100
+    enable_depth: true
+    depth_width: 640
+    depth_height: 480
+    depth_fps: 30
+    enable_color: true
+    color_width: 640
+    color_height: 480
+    color_fps: 30
+    enable_ir: false
+    enable_point_cloud: true
+    enable_colored_point_cloud: false
+    depth_registration: false
+    color_depth_synchronization: false
+    publish_tf: true
+    tf_publish_rate: 0.0
+    # Trial offset: 28 ms baseline plus 11 ms residual against the C32 sweep midpoint.
+    depth_stamp_offset_sec: -0.039
+    depth_qos: default
+    color_qos: sensor_data
+    point_cloud_qos: default
+
+yhs_can_control_node:
+  ros__parameters:
+    can_name: can0
+
+cloud_to_scan:
+  ros__parameters:
+    target_frame: laser_scan
+    min_height: -0.65
+    max_height: 0.15
+    range_min: 0.53
+    range_max: 16.0
+    angle_increment: 0.00872664626
+    scan_time: 0.1
+
+ekf_filter_node:
+  ros__parameters:
+    frequency: 30.0
+    # Replay late measurements at their corrected time, not the arrival time.
+    smooth_lagged_data: true
+    history_length: 0.3
+    two_d_mode: true
+    publish_tf: true
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: odom
+    odom0: /wheel/odom
+    odom0_config: [false, false, false, false, false, false,
+                   true, true, false, false, false, true,
+                   false, false, false]
+    imu0: /imu/data_corrected
+    imu0_config: [false, false, false, false, false, false,
+                  false, false, false, false, false, true,
+                  false, false, false]

@@ -1,0 +1,95 @@
+{
+  "imu": {
+    "messages": 3002,
+    "hz": 200.05,
+    "mean": [
+      -0.12961599170704988,
+      -0.06405310336777136,
+      9.804506598910358,
+      0.001064593069333385,
+      -0.0005224433991310421,
+      -0.00038220810806137206
+    ],
+    "std": [
+      0.014771608028369326,
+      0.015218573756249017,
+      0.015463117680000076,
+      0.001086683079104216,
+      0.0010511881058800979,
+      0.000860838522162698
+    ]
+  },
+  "lidar_cloud": {
+    "messages": 127,
+    "hz": 8.75,
+    "frame": "laser_link",
+    "shape": [
+      1,
+      57430
+    ],
+    "finite_points": 57430
+  },
+  "camera_info": {
+    "messages": 433,
+    "hz": 30.05,
+    "k": [
+      579.178955078125,
+      0.0,
+      328.4417724609375,
+      0.0,
+      579.178955078125,
+      243.55868530273438,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "d": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "distortion": "plumb_bob"
+  },
+  "depth": {
+    "messages": 302,
+    "hz": 20.95,
+    "frame": "camera_depth_optical_frame",
+    "encoding": "16UC1",
+    "width": 640,
+    "height": 480
+  },
+  "color": {
+    "messages": 242,
+    "hz": 16.92,
+    "frame": "camera_color_optical_frame",
+    "encoding": "rgb8",
+    "width": 640,
+    "height": 480
+  },
+  "camera_cloud": {
+    "messages": 173,
+    "hz": 12.14,
+    "frame": "camera_depth_optical_frame",
+    "shape": [
+      480,
+      640
+    ],
+    "finite_points": 91276
+  },
+  "tf_parents": {
+    "camera_color_frame": [
+      "camera_link"
+    ],
+    "camera_color_optical_frame": [
+      "camera_color_frame"
+    ],
+    "camera_depth_optical_frame": [
+      "camera_depth_frame"
+    ],
+    "camera_depth_frame": [
+      "camera_link"
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+# Diagnostic only: run01 failed alignment acceptance. Do not use for navigation.
+# Parent: base_axle_center, vehicle center at 0.12 m above the floor.
+# Axes: +X forward, +Y left, +Z up. XYZ in metres, fixed-axis RPY in radians.
+calibration:
+  status: lidar_run01_preview
+  reference: 'run01; L=2.094 m, D=2.345 m (left), h=0.120 m'
+laser_link:
+  xyz: [0.03092314, -0.00110738, 0.85711037]
+  rpy: [0.05460305, 0.01147147, -0.06552799]

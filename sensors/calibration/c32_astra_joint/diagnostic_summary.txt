@@ -1,0 +1,28 @@
+primary t mm [  13.93 -312.12 -281.5 ] delta mm [0. 0. 0.] rot 0.0 
+narrow t mm [  -1.43 -301.71 -284.66] delta mm [-15.36  10.41  -3.16] rot 6.08 
+wide t mm [  14.39 -328.42 -278.15] delta mm [  0.46 -16.3    3.35] rot 1.3 
+scale_0.985 t mm [  16.13 -311.94 -289.33] delta mm [ 2.2   0.18 -7.83] rot 0.18 
+scale_1.015 t mm [  11.7  -311.81 -273.54] delta mm [-2.24  0.31  7.95] rot 0.17 
+holdout_02_A t mm [  11.71 -314.37 -278.81] delta mm [-2.22 -2.25  2.69] rot 0.62 [('02_A', 2.6, 7.6, 29.1)]
+holdout_02_B t mm [  15.34 -331.58 -281.8 ] delta mm [  1.41 -19.46  -0.3 ] rot 0.9 [('02_B', 3.0, 9.1, 28.6)]
+holdout_02_C t mm [  11.97 -312.82 -281.73] delta mm [-1.96 -0.7  -0.24] rot 1.42 [('02_C', 5.3, 4.6, 22.9)]
+holdout_02_D t mm [  22.15 -309.96 -282.25] delta mm [ 8.21  2.16 -0.75] rot 0.68 [('02_D', 4.4, 6.2, 26.9)]
+holdout_03_A t mm [  15.27 -301.8  -283.89] delta mm [ 1.33 10.32 -2.39] rot 3.27 [('03_A', 10.2, 7.9, 24.8)]
+holdout_03_C t mm [   3.71 -310.3  -283.02] delta mm [-10.22   1.82  -1.52] rot 4.13 [('03_C', 7.3, 3.8, 19.9)]
+holdout_03_E t mm [  13.   -317.33 -278.24] delta mm [-0.93 -5.2   3.25] rot 0.94 [('03_E', 8.8, 8.1, 18.9)]
+only_02 t mm [  -7.22 -334.69 -280.31] delta mm [-21.16 -22.57   1.19] rot 2.65 [('02_A', 1.0, 4.4, 26.8), ('02_B', 1.4, 4.0, 21.1), ('02_C', 4.9, 1.5, 19.9), ('02_D', 4.3, 1.3, 20.3), ('03_A', 8.9, 22.6, 38.4), ('03_B', 31.1, 2.5, 22.6), ('03_C', 6.7, 3.0, 17.1), ('03_D', 17.3, 20.9, 38.1), ('03_E', 7.0, 12.6, 23.8)]
+only_03 t mm [  24.03 -356.87 -276.89] delta mm [ 10.1  -44.75   4.61] rot 2.87 [('02_A', 4.6, 2.1, 26.3), ('02_B', 5.0, 10.3, 32.4), ('02_C', 5.6, 6.4, 24.9), ('02_D', 4.8, 8.3, 30.4), ('03_A', 5.5, 1.8, 17.3), ('03_B', 34.1, 2.0, 26.6), ('03_C', 2.2, 0.7, 15.7), ('03_D', 15.9, 3.1, 19.5), ('03_E', 10.7, 1.0, 12.3)]
+all t mm [  22.89 -309.14 -284.15] delta mm [ 8.96  2.98 -2.65] rot 1.04 
+omit_03_A t mm [  15.27 -301.8  -283.89] delta mm [ 1.33 10.32 -2.39] rot 3.27 
+{'correction': [-0.043419804135771706, 0.038040979591903744, -0.03785329785192512, 0.035564582198762025, 0.13152104831954137, -0.13194117552242174], 'R': [[0.10455330469115928, -0.9943473076094702, 0.018494278249094043], [0.05149285173490403, -0.013158774374913702, -0.9985866676844614], [0.9931853264614637, 0.1053578592547676, 0.04982598513715291]], 't_m': [0.013932655271826123, -0.3121209792567655, -0.2814988484946636], 'quat_xyzw': [0.5166928715225612, -0.45619676012570876, 0.48949756251203824, 0.5341396155157841]}
+timing p95 43.80366755 reproj [0.2733956  0.47169661]
+fit geometry 6.244082715436741
+02_A {'frames': 5, 'scan_lines_min': 15, 'scan_lines_max': 18, 'lidar_plane_p95_median_mm': 17.64454417169218, 'normal_median_deg': 2.0673186570606474, 'centroid_signed_median_mm': 5.055557808846531, 'centroid_abs_median_mm': 5.055557808846531, 'sample_abs_p95_mm': 26.076313697478266}
+02_B {'frames': 6, 'scan_lines_min': 17, 'scan_lines_max': 17, 'lidar_plane_p95_median_mm': 17.49563454938628, 'normal_median_deg': 2.2851926492105097, 'centroid_signed_median_mm': -5.3157040313261925, 'centroid_abs_median_mm': 5.3157040313261925, 'sample_abs_p95_mm': 23.81010367573509}
+02_C {'frames': 6, 'scan_lines_min': 9, 'scan_lines_max': 13, 'lidar_plane_p95_median_mm': 17.26861369690576, 'normal_median_deg': 4.8371182543529985, 'centroid_signed_median_mm': -2.830227921325746, 'centroid_abs_median_mm': 2.830227921325746, 'sample_abs_p95_mm': 20.53549694260177}
+02_D {'frames': 4, 'scan_lines_min': 20, 'scan_lines_max': 20, 'lidar_plane_p95_median_mm': 17.72529249753007, 'normal_median_deg': 3.738630688803765, 'centroid_signed_median_mm': -4.612041235300148, 'centroid_abs_median_mm': 4.612041235300148, 'sample_abs_p95_mm': 24.611697772521442}
+03_A {'frames': 6, 'scan_lines_min': 8, 'scan_lines_max': 10, 'lidar_plane_p95_median_mm': 17.038103330272776, 'normal_median_deg': 7.977958498750127, 'centroid_signed_median_mm': 1.5699268453365414, 'centroid_abs_median_mm': 1.9815084574463515, 'sample_abs_p95_mm': 18.084786701252106}
+03_B {'frames': 5, 'scan_lines_min': 5, 'scan_lines_max': 6, 'lidar_plane_p95_median_mm': 15.926587806501951, 'normal_median_deg': 31.82808634472094, 'centroid_signed_median_mm': 7.42763811336996, 'centroid_abs_median_mm': 7.42763811336996, 'sample_abs_p95_mm': 26.461218529196888}
+03_C {'frames': 7, 'scan_lines_min': 8, 'scan_lines_max': 10, 'lidar_plane_p95_median_mm': 15.785323880423045, 'normal_median_deg': 4.342780283974244, 'centroid_signed_median_mm': 1.2690752791180286, 'centroid_abs_median_mm': 1.2690752791180286, 'sample_abs_p95_mm': 16.94642551928067}
+03_D {'frames': 10, 'scan_lines_min': 5, 'scan_lines_max': 8, 'lidar_plane_p95_median_mm': 17.576303720627287, 'normal_median_deg': 17.322219237157594, 'centroid_signed_median_mm': 6.721731544822612, 'centroid_abs_median_mm': 6.721731544822612, 'sample_abs_p95_mm': 23.95580519097908}
+03_E {'frames': 5, 'scan_lines_min': 5, 'scan_lines_max': 6, 'lidar_plane_p95_median_mm': 12.794983526915805, 'normal_median_deg': 8.041035387830952, 'centroid_signed_median_mm': 6.279032908990418, 'centroid_abs_median_mm': 6.279032908990418, 'sample_abs_p95_mm': 17.028999491030614}

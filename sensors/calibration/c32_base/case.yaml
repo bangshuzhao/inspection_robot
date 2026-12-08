@@ -1,0 +1,29 @@
+# Copy to local/<session>/case.yaml; all distances and laser-frame bounds are metres.
+# Supported body axes: +X front, +Y left, +Z up; use actual origin from your drawing.
+base_frame: null                # e.g. base_link only after confirming its origin and axes
+lidar_frame: laser_link         # raw PointCloud2 header frame, not a TF-transformed cloud
+base_reference: null            # record manufacturer drawing/revision, origin, datum and axes
+base_origin_height_m: null       # vertical origin height above the FLAT floor (not lidar height)
+front_x_m: null                 # positive X of the lidar-facing board surface
+side_y_m: null                  # signed Y of board surface: left positive, right negative
+planes:
+  ground:
+    cloud: front.npz            # can use either capture or a separate floor capture
+    roi_min_m: [null, null, null]
+    roi_max_m: [null, null, null]
+  front:
+    cloud: front.npz
+    roi_min_m: [null, null, null]
+    roi_max_m: [null, null, null]
+  side:
+    cloud: side.npz
+    roi_min_m: [null, null, null]
+    roi_max_m: [null, null, null]
+# Initial engineering quality gates, not a vendor accuracy specification.
+fit:
+  distance_threshold_m: 0.025
+  min_inlier_points: 80
+  min_inlier_ratio: 0.55
+  min_minor_rms_span_m: 0.05
+  max_normal_error_deg: 2.0
+  max_plane_p95_m: 0.05

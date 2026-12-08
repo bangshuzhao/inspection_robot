@@ -1,0 +1,2 @@
+# Wheeltec H30 USB adapter, serial number 0003 (CH9102, USB CDC ACM).
+SUBSYSTEM=="tty", KERNEL=="ttyACM*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ATTRS{serial}=="0003", GROUP="dialout", MODE="0660", SYMLINK+="wheeltec_IMU"

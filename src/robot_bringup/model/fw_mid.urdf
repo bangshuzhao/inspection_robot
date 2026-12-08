@@ -1,0 +1,46 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="fw_mid">
+  <!-- The CAD is visual only. Fixed joints own the mounting frames; Astra driver owns the internal frames. -->
+  <link name="base_footprint" />
+  <link name="base_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://robot_bringup/model/fw_mid.dae" />
+      </geometry>
+    </visual>
+  </link>
+  <link name="laser_link" />
+  <link name="laser_scan" />
+  <link name="imu_link" />
+  <link name="camera_link" />
+  <!-- CAD ground to axle-height base; vendor wheel odometry child is base_link. -->
+  <joint name="base_footprint_to_base_link" type="fixed">
+    <parent link="base_footprint" />
+    <child link="base_link" />
+    <origin xyz="0 0 0.12" rpy="0 0 0" />
+  </joint>
+  <!-- C32 run01 body reference: diagnostic candidate, not accepted. -->
+  <joint name="base_link_to_laser_link" type="fixed">
+    <parent link="base_link" />
+    <child link="laser_link" />
+    <origin xyz="0.03092314 -0.00110738 0.85711037" rpy="0.05460305 0.01147147 -0.06552798999999999" />
+  </joint>
+  <!-- Virtual scan at C32 origin with axes parallel to body; not a second C32 frame owner. -->
+  <joint name="base_link_to_laser_scan" type="fixed">
+    <parent link="base_link" />
+    <child link="laser_scan" />
+    <origin xyz="0.03092314 -0.00110738 0.85711037" rpy="0 0 0" />
+  </joint>
+  <!-- C32–H30 motion_04; diagnostic candidate, no clock correction. -->
+  <joint name="laser_link_to_imu_link" type="fixed">
+    <parent link="laser_link" />
+    <child link="imu_link" />
+    <origin xyz="-0.020111381601475 0.2068142592769808 -0.4911244558235968" rpy="-0.01849919616023951 -0.02213261483419626 0.1550113807383536" />
+  </joint>
+  <!-- C32–Astra combined 02/03; Astra driver owns downstream internal TF. -->
+  <joint name="laser_link_to_camera_link" type="fixed">
+    <parent link="laser_link" />
+    <child link="camera_link" />
+    <origin xyz="0.2942799227998267 0.01344514749603063 -0.2976383154554747" rpy="-0.02052162656904235 -0.04905421892446071 0.1040746056346991" />
+  </joint>
+</robot>

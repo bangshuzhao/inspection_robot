@@ -1,0 +1,33 @@
+/cx/lslidar_driver_node:
+  ros__parameters:
+    packet_rate: 1695.0
+    device_ip: 192.168.1.200
+    msop_port: 2368
+    difop_port: 2369
+    pcl_type: false
+    add_multicast: false
+    group_ip: 224.1.1.2
+    use_time_service: false
+    min_range: 0.15
+    max_range: 200.0
+    angle_disable_min: 0
+    angle_disable_max: 0
+    distance_unit: 0.4
+    horizontal_angle_resolution: 0.18
+    frame_id: laser_link
+    topic_name: lslidar_point_cloud_raw
+    publish_scan: false
+    scan_num: 15
+    coordinate_opt: false
+
+/cx/lidar_self_filter:
+  ros__parameters:
+    # Existing base_link -> laser_link mounting transform, unchanged.
+    lidar_xyz: [0.03092314, -0.00110738, 0.85711037]
+    lidar_rpy: [0.05460305, 0.01147147, -0.06552799]
+    min_range: 0.15
+    # base_link coordinates, metres: xmin, ymin, zmin, xmax, ymax, zmax.
+    # Model-based chassis/rack envelope with fitting allowance, not a 360-degree range cut.
+    body_boxes: [-0.38, -0.30, -0.15, 0.38, 0.30, 0.84]
+    # Optional shadow_boxes uses the same six-value layout, for a measured screen.
+    # Omitted: current model does not locate the screen.

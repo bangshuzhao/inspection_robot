@@ -1,0 +1,59 @@
+# Astra Mini S 20021230316. RGB 640x480 only.
+# Preview: ChArUco 11x8, 20 mm, marker 14.7 mm, DICT_4X4_50, legacy.
+# c32_astra_a4_01/02/03, 156 views. Fit k1 and k2; fix p1, p2 and k3 at zero.
+# Training RMS 0.4051 px. Existing bags have no corners at x >= 456.
+image_width: 640
+image_height: 480
+camera_name: rgb_camera
+camera_matrix:
+  rows: 3
+  cols: 3
+  data:
+  - 511.381760138
+  - 0.0
+  - 316.739021796
+  - 0.0
+  - 510.18451821
+  - 241.025606642
+  - 0.0
+  - 0.0
+  - 1.0
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data:
+  - 0.022492816
+  - -0.127757579
+  - 0.0
+  - 0.0
+  - 0.0
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data:
+  - 1.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+projection_matrix:
+  rows: 3
+  cols: 4
+  data:
+  - 505.545312472
+  - 0.0
+  - 316.549310308
+  - 0.0
+  - 0.0
+  - 509.53679519
+  - 241.048883344
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+  - 0.0

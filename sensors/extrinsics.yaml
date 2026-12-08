@@ -1,0 +1,90 @@
+# 当前配置汇总，非ROS参数文件。父子方向、单位及候选验收状态见下文。
+recorded_at: '2026-12-04T23:41:45+08:00'
+scope: 归档当前配置；不发布TF、不启动节点、不重新标定，也不表示通过精度验收。
+convention:
+  translation_unit: m
+  angle_unit: rad
+  quaternion_order: xyzw
+  rotation: R = Rz(yaw) @ Ry(pitch) @ Rx(roll)
+  mapping: p_parent = R_parent_child @ p_child + xyz_m
+  body_axes: +X forward, +Y left, +Z up
+sources:
+  body_model: calibration/current/fw_mid.urdf
+  robotcar_sensor_settings: calibration/current/real.yaml
+  robot_lidar_and_filter_settings: calibration/current/lslidar_cx.yaml
+  original_body_model: /home/ubuntu/share/yuhesen/robotcar/src/fw_mid_bringup/model/fw_mid.urdf
+source_status:
+  base_footprint_to_base_link: 模型给定0.12m，不是本次实测值。
+  base_link_to_laser_link: 当前模型与robot过滤器一致；原run01标注diagnostic，未通过对齐验收。
+  laser_link_to_imu_link: 当前模型采用run04候选；原标注stationary_preview，拟合状态diagnostic_fit_review_before_use。
+  laser_link_to_camera_link: 当前模型采用02/03联合候选；原标注stationary_preview，未通过正式部署验收。
+  laser_scan: 与车体轴平行的虚拟扫描坐标，不是另一个物理雷达。
+static_tf_edges:
+- parent: base_footprint
+  child: base_link
+  xyz_m: [0.0, 0.0, 0.12]
+  rpy_rad: [0.0, 0.0, 0.0]
+  q_xyzw: [0.0, 0.0, 0.0, 1.0]
+- parent: base_link
+  child: laser_link
+  xyz_m: [0.03092314, -0.00110738, 0.85711037]
+  rpy_rad: [0.05460305, 0.01147147, -0.06552799]
+  q_xyzw: [0.02747085493594799, 0.0048362677170449946, -0.03290187696457052, 0.9990692814494224]
+- parent: base_link
+  child: laser_scan
+  xyz_m: [0.03092314, -0.00110738, 0.85711037]
+  rpy_rad: [0.0, 0.0, 0.0]
+  q_xyzw: [0.0, 0.0, 0.0, 1.0]
+- parent: laser_link
+  child: imu_link
+  xyz_m: [-0.020111381601475, 0.2068142592769808, -0.4911244558235968]
+  rpy_rad: [-0.01849919616023951, -0.02213261483419626, 0.1550113807383536]
+  q_xyzw: [-0.008364344866064488, -0.011748513410871705, 0.077318014828801, 0.9969021690971132]
+- parent: laser_link
+  child: camera_link
+  xyz_m: [0.2942799227998267, 0.01344514749603063, -0.2976383154554747]
+  rpy_rad: [-0.02052162656904235, -0.04905421892446071, 0.1040746056346991]
+  q_xyzw: [-0.008968108504144423, -0.02502369789235639, 0.051744141343614256, 0.9983065317878381]
+derived_poses_in_base_link:
+  laser_link:
+    xyz_m: [0.03092314, -0.00110738, 0.85711037]
+    rpy_rad: [0.054603050000000014, 0.01147147000000004, -0.06552799]
+    q_xyzw: [0.027470854935947992, 0.0048362677170449946, -0.03290187696457052, 0.9990692814494225]
+  imu_link:
+    xyz_m: [0.020649484309709056, 0.23337819877571186, 0.37826717858635245]
+    rpy_rad: [0.03722895234355612, -0.019190080250080843, 0.08801848493887098]
+    q_xyzw: [0.019016577333765904, -0.008765082397666976, 0.04416381150818619, 0.9988048362268478]
+  camera_link:
+    xyz_m: [0.3231014499537831, 0.009452118512870455, 0.5572931857607668]
+    rpy_rad: [0.035027584129048696, -0.04323882006897972, 0.035670184140652435]
+    q_xyzw: [0.017891494088230476, -0.02129871841915059, 0.018205773228451134, 0.9994472516617107]
+height_differences_m:
+  imu_minus_lidar_z_in_base_link: -0.47884319141364756
+  camera_link_minus_lidar_z_in_base_link: -0.2998171842392332
+  imu_minus_lidar_z_in_run04_leveled_laser: -0.48904850861687715
+  run04_height_holdout_range: [-0.5716338295366471, -0.4116696023860722]
+  note: 不同坐标系下的Z差分别列出；holdout范围是模型稳定性诊断，不是测量置信区间。
+imu_time_offset:
+  imu_stamp_offset_sec_in_robotcar: -0.0083
+  effective_lag_ms_run04: 8.32823760781486
+  definition: t_imu_header = t_lidar_scan_center + effective_lag；旧驱动配置给IMU时间戳加-0.0083秒。
+  method: 软件时间戳补偿，不是PTP或硬件触发同步。
+  active_in_robot: false
+camera_driver_owned_tf:
+  note: 下列是标定时保存的驱动内部TF快照；由Astra驱动发布，不能再创建第二套静态发布者。
+  camera_link_to_color:
+    parent: camera_link
+    child: camera_color_frame
+    xyz_m: [0.002596684694290161, 0.025830801010131837, 0.00012902021408081054]
+    q_xyzw: [0.0010414582308184391, -0.0004118295657487097, 0.0007965842452258583, 0.9999990556069053]
+  color_to_optical:
+    parent: camera_color_frame
+    child: camera_color_optical_frame
+    xyz_m: [0.0, 0.0, 0.0]
+    q_xyzw: [-0.5, 0.4999999999999999, -0.5, 0.5000000000000001]
+  missing_depth_internal_tf: 当前归档候选未给出深度内部TF，不用零值补填；以相机驱动实际发布为准。
+robot_self_filter:
+  frame: base_link
+  min_range_m: 0.15
+  body_boxes_xyzmin_xyzmax_m: [-0.38, -0.3, -0.15, 0.38, 0.3, 0.84]
+  screen_shadow_configured: false

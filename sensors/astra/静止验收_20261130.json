@@ -1,0 +1,82 @@
+{
+  "checked_at": "2026-11-30T18:16:29+08:00",
+  "scope": "Static data/TF availability only; NOT extrinsic calibration or motion acceptance.",
+  "duration_seconds": 9.0,
+  "topics": {
+    "/scan": {
+      "messages": 91,
+      "received_hz": 10.02,
+      "frame_id": "laser_link"
+    },
+    "/cx/lslidar_point_cloud": {
+      "messages": 75,
+      "received_hz": 8.32,
+      "frame_id": "laser_link",
+      "width": 57778,
+      "height": 1
+    },
+    "/imu/data_raw": {
+      "messages": 1802,
+      "received_hz": 200.03,
+      "frame_id": "imu_link"
+    },
+    "/camera/color/image_raw": {
+      "messages": 149,
+      "received_hz": 16.72,
+      "frame_id": "camera_color_optical_frame",
+      "width": 640,
+      "height": 480
+    },
+    "/camera/depth/image_raw": {
+      "messages": 200,
+      "received_hz": 22.36,
+      "frame_id": "camera_depth_optical_frame",
+      "width": 640,
+      "height": 480
+    },
+    "/camera/depth/points": {
+      "messages": 77,
+      "received_hz": 9.19,
+      "frame_id": "camera_depth_optical_frame",
+      "width": 640,
+      "height": 480
+    },
+    "/camera/depth/camera_info": {
+      "messages": 270,
+      "received_hz": 30.0,
+      "frame_id": "camera_depth_optical_frame",
+      "width": 640,
+      "height": 480
+    }
+  },
+  "tf_parents": {
+    "camera_link": [
+      "base_link"
+    ],
+    "imu_link": [
+      "base_link"
+    ],
+    "laser_link": [
+      "base_link"
+    ],
+    "camera_color_frame": [
+      "camera_link"
+    ],
+    "camera_color_optical_frame": [
+      "camera_color_frame"
+    ],
+    "camera_depth_optical_frame": [
+      "camera_depth_frame"
+    ],
+    "camera_depth_frame": [
+      "camera_link"
+    ]
+  },
+  "mean_imu_acceleration_m_s2": [
+    -0.11705178330827104,
+    -0.07798401411254782,
+    9.806671021384219
+  ],
+  "passed": true,
+  "errors": []
+}

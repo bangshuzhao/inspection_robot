@@ -1,0 +1,51 @@
+# Stationary inspection only. The Astra driver owns its internal TF edges.
+# parent/child describe TF edges; xyz_m and q_xyzw map child points into parent.
+status: stationary_preview
+source: c32_astra_a4_02 + c32_astra_a4_03; 7 poses / 39 pairs; not accepted for navigation
+camera_serial: '20021230316'
+rgb_optical_from_laser:
+  parent: camera_color_optical_frame
+  child: laser_link
+  xyz_m:
+  - 0.013932655271826123
+  - -0.3121209792567655
+  - -0.2814988484946636
+  q_xyzw:
+  - 0.5166928715225612
+  - -0.45619676012570876
+  - 0.48949756251203824
+  - 0.5341396155157841
+camera_link_to_color:
+  parent: camera_link
+  xyz_m:
+  - 0.002596684694290161
+  - 0.025830801010131837
+  - 0.00012902021408081054
+  q_xyzw:
+  - 0.0010414582308184391
+  - -0.0004118295657487097
+  - 0.0007965842452258583
+  - 0.9999990556069053
+color_to_optical:
+  parent: camera_color_frame
+  xyz_m:
+  - 0.0
+  - 0.0
+  - 0.0
+  q_xyzw:
+  - -0.5
+  - 0.4999999999999999
+  - -0.5
+  - 0.5000000000000001
+laser_to_camera_link:
+  parent: laser_link
+  child: camera_link
+  xyz_m:
+  - 0.2942799227998267
+  - 0.013445147496030627
+  - -0.2976383154554747
+  q_xyzw:
+  - -0.008968108504144423
+  - -0.025023697892356395
+  - 0.05174414134361427
+  - 0.9983065317878383

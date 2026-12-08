@@ -1,0 +1,91 @@
+status: diagnostic_only_no_extrinsics
+frame_id: laser_link
+planes:
+  ground:
+    cloud: front.npz
+    roi_min_m:
+    - -7.9
+    - -3.6
+    - -1.21
+    roi_max_m:
+    - 3.65
+    - 5.8
+    - -0.98
+    same_roi_points_in_other_capture: 16837
+    identity: likely_floor
+    roi_points: 17487
+    inliers: 14711
+    inlier_ratio: 0.8412535026019329
+    minor_rms_span_m: 0.9777281164268082
+    fit_rmse_m: 0.007410513840771611
+    normal_lidar:
+    - -0.02802467043386166
+    - 0.0033255468875454802
+    - 0.9996016999710295
+    offset_lidar_m: 0.9771103667505512
+  front:
+    cloud: front.npz
+    roi_min_m:
+    - 1.99
+    - -0.21
+    - -0.58
+    roi_max_m:
+    - 2.135
+    - 0.3
+    - -0.28
+    same_roi_points_in_other_capture: 0
+    identity: board_candidate_needs_confirmation
+    roi_points: 4697
+    inliers: 4422
+    inlier_ratio: 0.9414519906323185
+    minor_rms_span_m: 0.07477022573170579
+    fit_rmse_m: 0.007132658802060729
+    normal_lidar:
+    - -0.997206470915445
+    - -0.07364281839987151
+    - 0.012489582158234848
+    offset_lidar_m: 2.063076862619992
+  side:
+    cloud: side.npz
+    roi_min_m:
+    - -0.58
+    - 2.22
+    - -0.66
+    roi_max_m:
+    - -0.02
+    - 2.365
+    - -0.35
+    same_roi_points_in_other_capture: 3
+    identity: board_candidate_needs_confirmation
+    roi_points: 3430
+    inliers: 3355
+    inlier_ratio: 0.978134110787172
+    minor_rms_span_m: 0.06350692103024314
+    fit_rmse_m: 0.01080105114442704
+    normal_lidar:
+    - 0.05606976368937454
+    - -0.9928872153780626
+    - 0.10502932513642843
+    offset_lidar_m: 2.3461073818959934
+unmeasured:
+- base_frame
+- base_reference
+- base_origin_height_m
+- front_x_m
+- side_y_m
+plane_normal_angles_deg:
+  ground_front: 87.69688660944351
+  ground_side: 84.2542497549916
+  front_side: 88.9389559281057
+orthogonality_check:
+  assumption: If these two candidates are front and left boards; angles only, no translation
+    computed or saved
+  existing_limit_per_plane_deg: 2.0
+  best_svd_normal_errors_deg:
+    ground: 3.08669117685527
+    front: 1.2455480311788383
+    side: 2.911930155990123
+  passes: false
+floor_cross_check:
+  capture_front_perpendicular_distance_m: 0.9771103667505512
+  capture_side_perpendicular_distance_m: 0.978150198894589

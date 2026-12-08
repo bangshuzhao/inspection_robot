@@ -1,0 +1,305 @@
+/**:
+  ros__parameters:
+    use_sim_time: false
+
+/cx/lslidar_driver_node:
+  ros__parameters:
+    packet_rate: 1695.0
+    device_ip: 192.168.1.200
+    msop_port: 2368
+    difop_port: 2369
+    pcl_type: false
+    add_multicast: false
+    group_ip: 224.1.1.2
+    use_time_service: false
+    min_range: 0.15
+    max_range: 200.0
+    angle_disable_min: 0
+    angle_disable_max: 0
+    distance_unit: 0.4
+    horizontal_angle_resolution: 0.18
+    frame_id: laser_link
+    topic_name: lslidar_point_cloud
+    publish_scan: false
+    scan_num: 15
+    coordinate_opt: false
+
+yesense_pub:
+  ros__parameters:
+    serial_port: /dev/wheeltec_IMU
+    baud_rate: 460800
+    frame_id: imu_link
+    driver_type: ros_serial
+    imu_topic_ros: imu/data_raw
+    # run04: IMU header trails the equivalent C32 motion by 8.3 ms.
+    imu_stamp_offset_sec: -0.0083
+    imu_topic: imu_data
+    publish_tf: false
+
+/camera/camera:
+  ros__parameters:
+    camera_name: camera
+    serial_number: '20021230316'
+    device_num: 1
+    connection_delay: 100
+    enable_depth: true
+    depth_width: 640
+    depth_height: 480
+    depth_fps: 30
+    enable_color: true
+    color_width: 640
+    color_height: 480
+    color_fps: 30
+    enable_ir: false
+    enable_point_cloud: true
+    enable_colored_point_cloud: false
+    depth_registration: false
+    color_depth_synchronization: false
+    publish_tf: true
+    tf_publish_rate: 0.0
+    depth_qos: sensor_data
+    color_qos: sensor_data
+    point_cloud_qos: sensor_data
+
+astra_ground_segmentation:
+  ros__parameters:
+    frame_id: base_footprint
+    qos: 2  # Best effort, matching Astra sensor_data.
+    wait_for_transform: 0.15
+    # Relative to the base frame, not a hardware slope rating.
+    'Grid/NormalsSegmentation': 'true'
+    'Grid/MaxGroundAngle': '20'
+    'Grid/FlatObstacleDetected': 'true'
+    'Grid/MaxGroundHeight': '0.0'
+    'Grid/MinGroundHeight': '0.0'
+    'Grid/MaxObstacleHeight': '0.80'
+    'Grid/RangeMin': '0.35'
+    'Grid/RangeMax': '2.0'
+    'Grid/CellSize': '0.015'
+    'Grid/PreVoxelFiltering': 'true'
+    'Grid/ClusterRadius': '0.035'
+    'Grid/NoiseFilteringRadius': '0.035'
+    'Grid/NoiseFilteringMinNeighbors': '3'
+    'Grid/FootprintLength': '0.68'
+    'Grid/FootprintWidth': '0.55'
+    'Grid/FootprintHeight': '1.02'
+
+yhs_can_control_node:
+  ros__parameters:
+    can_name: can0
+    enable_commands: false
+
+cloud_to_scan:
+  ros__parameters:
+    target_frame: laser_scan
+    min_height: -0.65
+    max_height: 0.15
+    range_min: 0.53
+    range_max: 16.0
+    angle_increment: 0.00872664626
+    scan_time: 0.1
+
+ekf_filter_node:
+  ros__parameters:
+    frequency: 30.0
+    # Replay late measurements at their corrected time, not the arrival time.
+    smooth_lagged_data: true
+    history_length: 0.3
+    two_d_mode: true
+    publish_tf: true
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: odom
+    odom0: /wheel/odom
+    odom0_config: [false, false, false, false, false, false,
+                   true, true, false, false, false, true,
+                   false, false, false]
+    imu0: /imu/data_raw
+    imu0_config: [false, false, false, false, false, false,
+                  false, false, false, false, false, true,
+                  false, false, false]
+
+slam_toolbox:
+  ros__parameters:
+    mode: mapping
+    solver_plugin: solver_plugins::CeresSolver
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_footprint
+    scan_topic: /scan
+    resolution: 0.05
+    min_laser_range: 0.53
+    max_laser_range: 16.0
+    transform_publish_period: 0.05
+    minimum_travel_distance: 0.15
+    minimum_travel_heading: 0.15
+
+amcl:
+  ros__parameters:
+    global_frame_id: map
+    odom_frame_id: odom
+    base_frame_id: base_footprint
+    scan_topic: /scan
+    robot_model_type: nav2_amcl::DifferentialMotionModel
+    laser_model_type: likelihood_field
+    laser_min_range: 0.53
+    laser_max_range: 16.0
+    update_min_d: 0.10
+    update_min_a: 0.12
+
+planner_server:
+  ros__parameters:
+    planner_plugins: [GridBased]
+    GridBased:
+      plugin: nav2_smac_planner/SmacPlannerHybrid
+      motion_model_for_search: DUBIN
+      minimum_turning_radius: 0.45
+      allow_unknown: false
+
+controller_server:
+  ros__parameters:
+    odom_topic: /odometry/filtered
+    controller_frequency: 20.0
+    goal_checker_plugins: [goal_checker]
+    goal_checker:
+      plugin: nav2_controller::SimpleGoalChecker
+      xy_goal_tolerance: 0.20
+      yaw_goal_tolerance: 0.25
+    controller_plugins: [FollowPath]
+    FollowPath:
+      plugin: nav2_mppi_controller::MPPIController
+      # RPP settings (used only with controller:=rpp).
+      desired_linear_vel: 0.10
+      regulated_linear_scaling_min_radius: 0.45
+      use_rotate_to_heading: false
+      allow_reversing: false
+      use_collision_detection: true
+      # MPPI settings. Match the forward-only DUBIN planner.
+      motion_model: Ackermann
+      AckermannConstraints: {min_turning_r: 0.45}
+      vx_max: 0.10
+      vx_min: 0.0
+      wz_max: 0.22
+      model_dt: 0.05
+      time_steps: 40
+      batch_size: 700
+      iteration_count: 1
+      retry_attempt_limit: 1
+      visualize: false
+      critics: [ConstraintCritic, CostCritic, GoalCritic, GoalAngleCritic, PathAlignCritic,
+                PathFollowCritic, PathAngleCritic, PreferForwardCritic]
+      CostCritic: {consider_footprint: true, inflation_layer_name: inflation_layer}
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      global_frame: map
+      robot_base_frame: base_footprint
+      resolution: 0.05
+      update_frequency: 4.0
+      publish_frequency: 2.0
+      track_unknown_space: true
+      footprint: '[[0.35,0.28],[0.35,-0.28],[-0.36,-0.28],[-0.36,0.28]]'
+      plugins: [static_layer, obstacle_layer, inflation_layer]
+      static_layer:
+        plugin: nav2_costmap_2d::StaticLayer
+        map_subscribe_transient_local: true
+      obstacle_layer:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        combination_method: 1  # Merge by max; scans clear only this layer, not the saved map.
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: LaserScan
+          marking: true
+          clearing: true
+          max_obstacle_height: 2.0
+          obstacle_max_range: 4.0
+          raytrace_max_range: 5.0
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        inflation_radius: 0.45
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      global_frame: odom
+      robot_base_frame: base_footprint
+      rolling_window: true
+      width: 5
+      height: 5
+      resolution: 0.05
+      update_frequency: 8.0
+      publish_frequency: 4.0
+      always_send_full_costmap: true  # 100 × 100 grid; late RViz viewers get a fresh full grid.
+      footprint: '[[0.35,0.28],[0.35,-0.28],[-0.36,-0.28],[-0.36,0.28]]'
+      plugins: [obstacle_layer, astra_obstacles, inflation_layer]
+      obstacle_layer:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: LaserScan
+          marking: true
+          clearing: true
+          max_obstacle_height: 2.0  # Projected LaserScan is at the C32 mounting height.
+          obstacle_max_range: 4.0
+          raytrace_max_range: 5.0
+      astra_obstacles:
+        plugin: nav2_costmap_2d::VoxelLayer
+        enabled: true
+        footprint_clearing_enabled: true
+        combination_method: 1  # Merge by max; Astra cannot clear the C32 layer.
+        origin_z: -0.24
+        z_resolution: 0.08
+        z_voxels: 16
+        unknown_threshold: 15
+        mark_threshold: 0
+        max_obstacle_height: 0.80
+        observation_sources: depth depth_clear
+        depth:
+          topic: /astra/obstacles
+          data_type: PointCloud2
+          marking: true
+          clearing: false
+          min_obstacle_height: -0.24  # Low obstacles on a descent may lie below the base plane.
+          max_obstacle_height: 0.80
+          obstacle_min_range: 0.35
+          obstacle_max_range: 2.0
+          expected_update_rate: 0.5  # Maximum seconds between buffered observations.
+        depth_clear:
+          topic: /camera/depth/points
+          data_type: PointCloud2
+          marking: false
+          clearing: true
+          min_obstacle_height: -0.24  # Raw valid returns can clear only the Astra layer.
+          max_obstacle_height: 0.96
+          raytrace_min_range: 0.35
+          raytrace_max_range: 2.4
+          expected_update_rate: 0.5
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        inflation_radius: 0.45
+
+waypoint_follower:
+  ros__parameters:
+    stop_on_failure: true
+    waypoint_task_executor_plugin: wait_at_waypoint
+    wait_at_waypoint:
+      plugin: nav2_waypoint_follower::WaitAtWaypoint
+      enabled: false
+
+bt_navigator:
+  ros__parameters:
+    global_frame: map
+    robot_base_frame: base_footprint
+    odom_topic: /odometry/filtered
+    default_server_timeout: 200
+    plugin_lib_names:
+      - nav2_compute_path_to_pose_action_bt_node
+      - nav2_compute_path_through_poses_action_bt_node
+      - nav2_follow_path_action_bt_node
+      - nav2_pipeline_sequence_bt_node
+      - nav2_rate_controller_bt_node
+      - nav2_remove_passed_goals_action_bt_node

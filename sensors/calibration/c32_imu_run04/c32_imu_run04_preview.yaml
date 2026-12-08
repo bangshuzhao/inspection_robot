@@ -1,0 +1,33 @@
+# Static TF candidate from motion_04. Stationary inspection only, not approved for navigation.
+# xyz_m is the IMU origin in raw laser_link (not leveled axes).
+# p_laser = R(q_xyzw) @ p_imu + xyz_m. ΔH is diagnostics.offset_leveled_laser_m[2].
+status: stationary_preview
+source:
+  stationary: c32_imu_static_02
+  motion: c32_imu_motion_04
+laser_to_imu:
+  parent: laser_link
+  child: imu_link
+  xyz_m:
+  - -0.020111381601475003
+  - 0.20681425927698077
+  - -0.4911244558235968
+  q_xyzw:
+  - -0.00836434486606449
+  - -0.011748513410871686
+  - 0.07731801482880102
+  - 0.9969021690971134
+diagnostics:
+  offset_leveled_laser_m:
+  - -0.038269979293245104
+  - 0.2091573606707003
+  - -0.48904850861687715
+  rpy_xyz_deg:
+  - -1.0599258643663423
+  - -1.268105419588084
+  - 8.881497892803164
+  effective_lag_ms: 8.32823760781486
+  height_holdout_range_m:
+  - -0.5716338295366471
+  - -0.4116696023860722
+  lag_reference: imu_header minus lidar_scan_center; diagnostic only, not applied

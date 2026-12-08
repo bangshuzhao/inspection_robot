@@ -1,0 +1,69 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 33; 39; 48
+    Fixed Frame: base_footprint
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Ground
+      Enabled: true
+      Cell Size: 0.25
+      Plane Cell Count: 20
+    - Class: rviz_default_plugins/RobotModel
+      Name: FW-mid
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Marker Scale: 0.35
+      Show Arrows: true
+      Show Axes: true
+      Show Names: false
+    - Class: rviz_default_plugins/PointCloud2
+      Name: C32 filtered cloud
+      Enabled: false
+      Topic:
+        Value: /cx/lslidar_point_cloud
+        Reliability Policy: Best Effort
+      Style: Points
+      Size (Pixels): 2
+    - Class: rviz_default_plugins/LaserScan
+      Name: Laser scan
+      Enabled: false
+      Topic:
+        Value: /scan
+        Reliability Policy: Best Effort
+      Style: Points
+      Size (Pixels): 3
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Astra depth cloud
+      Enabled: false
+      Topic:
+        Value: /camera/depth/points
+        Reliability Policy: Best Effort
+      Style: Points
+      Size (Pixels): 2
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Interact
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Target Frame: <Fixed Frame>
+      Distance: 2.6
+      Focal Point: {X: 0.0, Y: 0.0, Z: 0.45}
+      Pitch: 0.50
+      Yaw: 0.75
+  Value: true
+Window Geometry:
+  Width: 1280
+  Height: 800

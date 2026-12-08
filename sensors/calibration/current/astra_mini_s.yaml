@@ -1,0 +1,25 @@
+/camera/camera:
+  ros__parameters:
+    camera_name: camera
+    # Keep a numeric serial number a string (the upstream XML infers an integer).
+    serial_number: "20021230316"
+    device_num: 1
+    connection_delay: 100
+    enable_depth: true
+    depth_width: 640
+    depth_height: 480
+    depth_fps: 30
+    enable_color: true
+    color_width: 640
+    color_height: 480
+    color_fps: 30
+    enable_ir: false
+    enable_point_cloud: true
+    enable_colored_point_cloud: false
+    depth_registration: false
+    color_depth_synchronization: false
+    publish_tf: true
+    tf_publish_rate: 0.0
+    depth_qos: sensor_data
+    color_qos: sensor_data
+    point_cloud_qos: sensor_data
