@@ -23,6 +23,7 @@ class GatewayMotionTest(unittest.TestCase):
         self.node.get_clock = lambda: clock
         self.node.cmd_vel_pub = SimpleNamespace(publish=self.sent.append)
         self.node.lock = threading.RLock()
+        self.node.stop_lock = threading.Lock()
         self.node.stop_feedback = threading.Condition(self.node.lock)
         self.node.stop_after_ns = None
         self.node.teleop_deadline = self.node.odom_stamp_ns = self.node.map_epoch_start_ns = 0

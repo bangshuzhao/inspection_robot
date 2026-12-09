@@ -96,6 +96,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .map-hud { position: absolute; left: 12px; right: 12px; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
 .map-hud-top { top: 12px; }
 .map-hud-bottom { bottom: 10px; padding: 7px 9px; border: 1px solid #ffffff1a; border-radius: 6px; color: #e1e7ef; background: #141923b5; font-size: 8px; }
+.heading-legend b { color: #d6a1ff; font-size: 12px; }
 .map-tag { display: flex; align-items: center; gap: 7px; border: 1px solid #ffffff29; border-radius: 5px; padding: 6px 8px; color: #eef2f8; background: #171d28c7; font-size: 8px; }
 .map-tag i { width: 5px; height: 5px; border-radius: 50%; background: #28bc96; }
 .cloud-status { display: flex; align-items: center; gap: 6px; border: 1px solid #ffffff24; border-radius: 5px; padding: 6px 8px; color: #ffc09f; background: #171d28c7; font-size: 8px; }
@@ -137,6 +138,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .small-primary { min-height: 31px; border: 1px solid var(--blue); color: #fff; background: var(--blue); font-size: 8px; }
 .field-label { margin: -2px 0 6px; color: #9aa3b1; font-size: 8px; }
 .nav-start { margin-top: 8px; }.nav-mode-actions { align-items: stretch; margin-top: 8px; }.nav-mode-actions .nav-start { margin-top: 0; }.nav-mode-actions > button:last-child { flex: 0 0 75px; }
+.mapping-start-option { display: flex; align-items: center; gap: 5px; margin-top: 7px; color: #526075; font-size: 9px; }
+.mapping-start-option input { margin: 0; accent-color: var(--blue); }
 .pose-section { padding-bottom: 13px; }
 .yaw-row { display: flex; align-items: center; justify-content: space-between; margin: -1px 0 8px; color: #939cab; font-size: 9px; }
 .number-input { display: flex; align-items: center; border: 1px solid #e6eaf0; border-radius: 6px; padding-right: 8px; color: #a1aab7; }
@@ -144,6 +147,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .selected-coord { display: block; margin-top: 7px; color: #16816d; font-size: 8px; }
 .route-actions { margin-top: 8px; }
 .inline-tip { margin: 7px 0 0; color: #bd822e; font-size: 8px; line-height: 1.5; }
+.task-detail { display: block; max-width: 240px; margin-top: 3px; color: #68768a; white-space: normal; }
 
 .route-page .page-intro { margin-bottom: 18px; }
 .route-layout { display: grid; grid-template-columns: 272px minmax(0,1fr); gap: 15px; align-items: start; }

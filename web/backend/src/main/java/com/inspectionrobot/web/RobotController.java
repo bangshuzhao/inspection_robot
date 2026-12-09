@@ -175,11 +175,13 @@ public class RobotController {
         return Map.of("ok", true);
     }
 
+    record NavigationPreparation(String mapId, Boolean useMappingStart) {}
+
     @PostMapping("/navigation/prepare")
-    Map<String, Object> prepareNavigation(@RequestBody Map<String, String> body, Authentication user) {
-        String mapId = body.get("mapId");
+    Map<String, Object> prepareNavigation(@RequestBody NavigationPreparation body, Authentication user) {
+        String mapId = body.mapId();
         synchronized (processes) {
-            processes.startNavigation(mapId);
+            processes.startNavigation(mapId, !Boolean.FALSE.equals(body.useMappingStart()));
             retireActiveTasks("已重新加载导航地图");
         }
         log(user.getName(), "START_NAVIGATION_MODE", "map", mapId);
@@ -250,7 +252,8 @@ public class RobotController {
             try {
                 var result = gateway.startNavigation(Map.of("id", goalId, "points", reservation.points()));
                 var current = applyState(id, goalId, result);
-                return Map.of("id", id, "status", current.get("status"));
+                current.put("id", id);
+                return current;
             } catch (RestClientException error) {
                 String detail = RosGatewayClient.failure(error).getReason();
                 if (error instanceof RestClientResponseException http && (http.getStatusCode().is4xxClientError()
@@ -287,7 +290,7 @@ public class RobotController {
     @GetMapping("/navigation/tasks")
     List<Map<String, Object>> navigationTasks() {
         return db.queryForList("SELECT t.id,COALESCE(r.name,'已删除路线') AS routeName,t.map_id AS mapId,"
-            + "t.username,t.status,t.started_at AS startedAt,t.ended_at AS endedAt "
+            + "t.username,t.status,t.result_message AS message,t.started_at AS startedAt,t.ended_at AS endedAt "
             + "FROM navigation_task t LEFT JOIN route r ON r.id=t.route_id ORDER BY t.id DESC LIMIT 50");
     }
 
@@ -345,7 +348,7 @@ public class RobotController {
         String status = String.valueOf(remote.get("status"));
         String message = String.valueOf(remote.getOrDefault("message", ""));
         switch (status) {
-            case "SUCCEEDED", "FAILED", "CANCELED" -> finishTask(id, status, message);
+            case "SUCCEEDED", "PARTIAL", "FAILED", "CANCELED" -> finishTask(id, status, message);
             case "RUNNING" -> db.update("UPDATE navigation_task SET status=?,result_message=? WHERE id=? AND "
                 + (Boolean.TRUE.equals(remote.get("cancelRejected")) ? ACTIVE : "status IN ('SUBMITTED','RUNNING')")
                 + " AND (status<>? OR COALESCE(result_message,'')<>?)", status, message, id, status, message);

@@ -163,7 +163,7 @@ public class RobotProcessService {
         requireCar();
         if (alive(mapping)) return;
         stopModesAndMotion(navigation != null || mapping != null, navigation, mapping);
-        rosGateway.resetLocalization();
+        rosGateway.resetLocalization(Map.of("captureMappingStart", true));
         navigation = null;
         mapping = launch("mapping", "robot_bringup mapping.launch.py");
         activeMap = null;
@@ -184,11 +184,12 @@ public class RobotProcessService {
         activeMap = null;
     }
 
-    public synchronized void startNavigation(String mapId) {
+    public synchronized void startNavigation(String mapId, boolean useMappingStart) {
         requireCar();
         Path yaml = maps.yamlPath(mapId);
+        Object startPose = useMappingStart ? maps.get(mapId).get("mappingStartPose") : null;
         stopModesAndMotion(mapping != null || navigation != null, mapping, navigation);
-        rosGateway.resetLocalization();
+        rosGateway.resetLocalization(startPose == null ? Map.of() : Map.of("initialPose", startPose));
         mapping = null;
         navigation = launch("navigation", "robot_bringup navigation.launch.py map:=" + quote(yaml.toString()));
         activeMap = mapId;
@@ -232,7 +233,8 @@ public class RobotProcessService {
 
     public synchronized void saveMap(String name) {
         if (name == null || !name.matches("[A-Za-z0-9_-]+")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "地图名称只能包含字母、数字、下划线和短横线");
-        if (!Boolean.TRUE.equals(state().get("mappingRunning")))
+        var ros = rosGateway.state();
+        if (!alive(mapping) || !alive(car) || !Boolean.TRUE.equals(ros.get("carReady")) || !Boolean.TRUE.equals(ros.get("slamReady")))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "请等待建图就绪");
         Path prefix = workspace.resolve("maps").resolve(name);
         if (Files.exists(prefix.resolveSibling(name + ".yaml")) || Files.exists(prefix.resolveSibling(name + ".pgm")))
@@ -247,6 +249,9 @@ public class RobotProcessService {
             int exitCode = saver.exitValue();
             stop(saver);
             if (exitCode != 0) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "地图保存失败，请查看 map-saver.log");
+            if (ros.get("mappingStartPose") instanceof Map<?, ?> startPose) maps.saveMappingStart(name, startPose);
+        } catch (IOException exception) {
+            throw new IllegalStateException("地图已保存，但写入建图起点失败", exception);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(exception);
@@ -275,6 +280,7 @@ public class RobotProcessService {
             builder.environment().put("FASTRTPS_DEFAULT_PROFILES_FILE",
                 workspace.resolve("install/robot_bringup/share/robot_bringup/config/fastdds.xml").toString());
             builder.environment().put("INSPECTION_ROBOT_GROUP", marker);
+            builder.environment().put("ROBOT_DATA_DIR", dataDirectory.toString());
             Process process = builder.start();
             processGroups.put(process.pid(), marker);
             saveProcessGroups();
@@ -296,6 +302,13 @@ public class RobotProcessService {
 
     private void stopModesAndMotion(boolean confirmStop, Process... processes) {
         RuntimeException failure = null;
+        if (alive(navigation) && alive(gateway) && Arrays.asList(processes).contains(navigation)) {
+            try {
+                rosGateway.haltRoute();
+            } catch (RuntimeException exception) {
+                failure = exception;
+            }
+        }
         for (Process process : processes) {
             try {
                 stop(process);

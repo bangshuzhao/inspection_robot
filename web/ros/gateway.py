@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 import json
 import math
+import os
 import threading
 import time
 import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
+from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
-from nav2_msgs.action import NavigateThroughPoses
+from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionClient
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
@@ -26,6 +29,12 @@ from std_srvs.srv import Empty, Trigger
 from tf2_geometry_msgs import do_transform_pose
 from yhs_can_interfaces.msg import CtrlCmd
 from tf2_ros import Buffer, TransformException, TransformListener
+from unique_identifier_msgs.msg import UUID
+
+
+ACTIVE_ROUTE = ('SUBMITTED', 'RUNNING', 'CANCELING')
+WAYPOINT_POSITION_TOLERANCE = 0.10  # metres from the saved goal, not the planner's path end
+WAYPOINT_YAW_TOLERANCE = 0.15  # radians
 
 
 def transform_points(points, transform):
@@ -39,9 +48,12 @@ def transform_points(points, transform):
 
 
 def grid_origin(pose):
-    q = pose.orientation
+    return planar_pose(pose.position, pose.orientation)
+
+
+def planar_pose(position, q):
     yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-    return {'x': pose.position.x, 'y': pose.position.y, 'yaw': yaw}
+    return {'x': position.x, 'y': position.y, 'yaw': yaw}
 
 
 def valid_grid(message):
@@ -105,6 +117,7 @@ class RobotGateway(Node):
         super().__init__('inspection_robot_web_gateway')
         self.lock = threading.RLock()
         self.stop_feedback = threading.Condition(self.lock)
+        self.stop_lock = threading.Lock()
         self.stop_after_ns = None
         self.last_stop_sample_ns = 0
         self.stationary_samples = 0
@@ -119,11 +132,19 @@ class RobotGateway(Node):
         self.pose = None
         self.pose_stamp_ns = 0
         self.initial_pose_stamp_ns = 0
+        self.capture_mapping_start = False
+        self.mapping_start_pose = None
+        self.pending_initial_pose = None
         self.last_cloud_received_at = 0
         self.odom_stamp_ns = 0
         self.scan_stamp_ns = 0
         self.navigation = None
         self.goal_handle = None
+        self.goal_id = None
+        self.route_points = []
+        self.route_halted = False
+        self.route_checkpoint = Path(os.environ.get('ROBOT_DATA_DIR', 'data')) / 'navigation-goal.json'
+        self.route_checkpoint.parent.mkdir(parents=True, exist_ok=True)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
         map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -152,7 +173,9 @@ class RobotGateway(Node):
         self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.ctrl_sub = self.create_subscription(CtrlCmd, '/ctrl_cmd', self.on_converted_command, 1)
         self.teleop_timer = self.create_timer(0.1, self.expire_teleop)
-        self.navigate = ActionClient(self, NavigateThroughPoses, '/navigate_through_poses')
+        self.navigate = ActionClient(self, NavigateToPose, '/navigate_to_pose')
+        self.result_client = self.create_client(NavigateToPose.Impl.GetResultService, '/navigate_to_pose/_action/get_result')
+        self.cancel_client = self.create_client(CancelGoal, '/navigate_to_pose/_action/cancel_goal')
         self.localization_manager = LifecycleProbe(self, 'localization')
         self.navigation_manager = LifecycleProbe(self, 'navigation')
         self.lifecycle_timer = self.create_timer(0.25, self.poll_lifecycle)
@@ -161,6 +184,9 @@ class RobotGateway(Node):
         with self.lock:
             self.localization_manager.poll()
             self.navigation_manager.poll()
+            if (self.pending_initial_pose is not None and self.initial_pose_pub.get_subscription_count()
+                    and self._localization_ready(self.get_node_names_and_namespaces(), self.get_clock().now().nanoseconds)):
+                self._publish_initial_pose(self.pending_initial_pose)
 
     def _clear_overlays(self):
         self.costmap_messages = {name: deque(maxlen=4) for name in ('local', 'global')}
@@ -223,6 +249,8 @@ class RobotGateway(Node):
                 return
             self.pose_stamp_ns = stamp
             self.pose = {**pose, 'source': source, 'receivedAt': time.time(), 'mapEpoch': self.map_epoch}
+            if source == '/pose' and self.capture_mapping_start and self.mapping_start_pose is None:
+                self.mapping_start_pose = pose
 
     def _fresh_stamp(self, stamp, now_ns):
         return stamp > self.map_epoch_start_ns and 0 <= now_ns - stamp < 2_500_000_000
@@ -372,6 +400,9 @@ class RobotGateway(Node):
                 **self._map_binding(),
                 'poseReady': pose_ready,
                 'poseConfirmed': pose_confirmed,
+                'mappingStartPose': self.mapping_start_pose,
+                'initialPoseStatus': ('pending' if self.pending_initial_pose is not None else
+                                      'submitted' if self.initial_pose_stamp_ns else 'manual'),
                 'localizationReady': localization_ready,
                 'nav2Ready': nav2_ready,
                 'pose': pose if pose_ready else None,
@@ -487,8 +518,16 @@ class RobotGateway(Node):
         return float(matches.mean())
 
     def set_initial_pose(self, data):
+        with self.lock:
+            if not self._localization_ready(self.get_node_names_and_namespaces(), self.get_clock().now().nanoseconds):
+                raise ValueError('等待定位服务、当前地图和传感器就绪')
+            self._publish_initial_pose(data)
+
+    def _publish_initial_pose(self, data):
         message = PoseWithCovarianceStamped()
+        stamp = self.get_clock().now()
         message.header.frame_id = 'map'
+        message.header.stamp = stamp.to_msg()
         message.pose.pose.position.x = float(data['x'])
         message.pose.pose.position.y = float(data['y'])
         yaw = float(data.get('yaw', 0.0))
@@ -497,19 +536,18 @@ class RobotGateway(Node):
         message.pose.covariance[0] = 0.25
         message.pose.covariance[7] = 0.25
         message.pose.covariance[35] = 0.0685
-        with self.lock:
-            stamp = self.get_clock().now()
-            if not self._localization_ready(self.get_node_names_and_namespaces(), stamp.nanoseconds):
-                raise ValueError('等待定位服务、当前地图和传感器就绪')
-            message.header.stamp = stamp.to_msg()
-            self.initial_pose_pub.publish(message)
-            self.initial_pose_stamp_ns = stamp.nanoseconds
-            self.request_stationary_update = True
-            self.pose = None
+        self.initial_pose_pub.publish(message)
+        self.pending_initial_pose = None
+        self.initial_pose_stamp_ns = stamp.nanoseconds
+        self.request_stationary_update = True
+        self.pose = None
 
-    def reset_pose_confirmation(self):
+    def reset_pose_confirmation(self, data):
         with self.lock:
             self.request_stationary_update = False
+            self.capture_mapping_start = data.get('captureMappingStart', False)
+            self.mapping_start_pose = None
+            self.pending_initial_pose = data.get('initialPose')
             self.reset_map_layers()
             self.localization_manager.reset()
             self.navigation_manager.reset()
@@ -554,6 +592,10 @@ class RobotGateway(Node):
             self.stop_feedback.notify_all()
 
     def stop_motion(self):
+        with self.stop_lock:
+            return self._confirm_stop()
+
+    def _confirm_stop(self):
         with self.stop_feedback:
             self.teleop_deadline = 0
             self.stationary_samples = 0
@@ -572,211 +614,312 @@ class RobotGateway(Node):
                 self.stop_after_ns = None
 
     def start_navigation(self, data):
-        from unique_identifier_msgs.msg import UUID
-
-        if not isinstance(data, dict) or ('id' in data and not isinstance(data['id'], str)):
-            raise ValueError('无效导航任务标识')
-        task_id = str(uuid.UUID(data['id'])) if 'id' in data else str(uuid.uuid4())
+        task_id = str(uuid.UUID(data['id']))
         points = data.get('points')
         if not isinstance(points, list) or not points:
             raise ValueError('路线至少需要一个点位')
-        goal = NavigateThroughPoses.Goal()
+        route = []
         for point in points:
             if not isinstance(point, dict):
                 raise ValueError('无效路线点位')
-            x, y, yaw = point.get('x'), point.get('y'), point.get('yaw', 0.0)
-            if not all(type(v) in (int, float) and math.isfinite(v) for v in (x, y, yaw)):
+            coords = {key: point.get(key, 0.0 if key == 'yaw' else None) for key in ('x', 'y', 'yaw')}
+            if not all(type(v) in (int, float) and math.isfinite(v) for v in coords.values()):
                 raise ValueError('路线点位坐标和朝向必须为有限数值')
-            pose = PoseStamped()
-            pose.header.frame_id = 'map'
-            pose.header.stamp = self.get_clock().now().to_msg()
-            pose.pose.position.x, pose.pose.position.y = float(x), float(y)
-            pose.pose.orientation.z = math.sin(yaw / 2)
-            pose.pose.orientation.w = math.cos(yaw / 2)
-            goal.poses.append(pose)
+            route.append(coords)
 
         with self.lock:
             if self.navigation and self.navigation['id'] == task_id:
                 return dict(self.navigation)
-            if self.navigation and self.navigation['status'] in ('SUBMITTED', 'RUNNING', 'CANCELING'):
+            if self.navigation and self.navigation['status'] in ACTIVE_ROUTE:
                 raise NavigationError(409, '当前已有导航任务')
-            state = self.state()
-            if not state['nav2Ready']:
-                raise NavigationError(503, 'Nav2 导航服务尚未就绪', not_submitted=True)
-            if not state['carReady']:
-                raise NavigationError(409, '整机驱动尚未就绪')
-            if not state['poseReady'] or not state['poseConfirmed']:
-                raise NavigationError(409, '等待初始位姿完成定位确认')
+            if not self.route_ready():
+                raise NavigationError(503, '等待 Nav2、底盘和定位确认', not_submitted=True)
             self.navigation = {'id': task_id, 'status': 'SUBMITTED', 'distanceRemaining': None,
-                               'cancelRequested': False}
-            self.goal_handle = None
-            self._next_result_check = time.monotonic() + 10
-            try:
-                future = self.navigate.send_goal_async(goal, goal_uuid=UUID(uuid=list(uuid.UUID(task_id).bytes)),
-                    feedback_callback=lambda msg: self.on_feedback(task_id, msg))
-                future.add_done_callback(lambda result: self.on_goal_response(task_id, result))
-            except Exception as error:
-                self.navigation.update(message=str(error), needsResultQuery=True)
-                raise NavigationError(503, str(error)) from error
+                               'currentPoint': 1, 'totalPoints': len(route), 'reachedCount': 0,
+                               'attempt': 1, 'missedPoints': [], 'cancelRequested': False}
+            self.route_points = route
+            self.route_halted = self.checking_waypoint = False
+            self.dispatch_waypoint()
             return dict(self.navigation)
 
-    def on_goal_response(self, task_id, future):
+    def route_ready(self):
+        state = self.state()
+        return state['nav2Ready'] and state['carReady'] and state['poseConfirmed']
+
+    def checkpoint_route(self):
+        # Save before sending so recovery can query this UUID without duplicating its goal.
+        temporary = self.route_checkpoint.with_suffix('.tmp')
+        temporary.write_text(json.dumps({'task': self.navigation, 'goalId': self.goal_id,
+                                         'points': self.route_points}), encoding='utf-8')
+        temporary.replace(self.route_checkpoint)
+
+    def dispatch_waypoint(self):
+        task = self.navigation
+        point = self.route_points[task['currentPoint'] - 1]
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = 'map'
+        goal.pose.header.stamp = self.get_clock().now().to_msg()
+        goal.pose.pose.position.x = float(point['x'])
+        goal.pose.pose.position.y = float(point['y'])
+        goal.pose.pose.orientation.z = math.sin(point['yaw'] / 2)
+        goal.pose.pose.orientation.w = math.cos(point['yaw'] / 2)
+        goal_id = str(uuid.uuid4())
+        self.goal_id, self.goal_handle = goal_id, None
+        task.update(status='SUBMITTED', distanceRemaining=None, needsResultQuery=False,
+                    cancelSent=False, cancelRejected=False)
+        self.next_result_check = time.monotonic() + 10
+        try:
+            self.checkpoint_route()
+        except OSError:
+            task.update(status='FAILED', message='无法保存导航检查点，未发送该点')
+            self.get_logger().error('Failed to write navigation checkpoint')
+            return
+        try:
+            future = self.navigate.send_goal_async(
+                goal, goal_uuid=UUID(uuid=list(uuid.UUID(goal_id).bytes)),
+                feedback_callback=lambda msg: self.on_feedback(goal_id, msg))
+            future.add_done_callback(lambda done: self.on_goal_response(goal_id, done))
+        except Exception as error:
+            task.update(message=str(error), needsResultQuery=True)
+
+    def current_goal(self, goal_id):
+        return (self.navigation and self.goal_id == goal_id and not self.route_halted
+                and self.navigation['status'] in ACTIVE_ROUTE)
+
+    def on_goal_response(self, goal_id, future):
         with self.lock:
-            task = self.navigation
-            active = task and task['id'] == task_id and task['status'] in ('SUBMITTED', 'CANCELING')
             try:
                 handle = future.result()
-                if not active:
+                if not self.current_goal(goal_id):
                     if handle.accepted and self.goal_handle is not handle:
                         handle.cancel_goal_async()
                     return
+                task = self.navigation
+                if self.checking_waypoint:
+                    return
                 if not handle.accepted:
-                    task.update(status='FAILED', message='Nav2 拒绝了导航目标')
+                    self.finish_route('CANCELED' if task['cancelRequested'] else 'FAILED',
+                                      f"Nav2 拒绝第 {task['currentPoint']} 点，未跳过")
                     return
                 self.goal_handle = handle
-                self._next_result_check = time.monotonic() + 60
-                task['status'] = 'CANCELING' if task['cancelRequested'] else 'RUNNING'
-                handle.get_result_async().add_done_callback(lambda result: self.on_result(task_id, result))
-                if task['cancelRequested']:
-                    self.cancel_navigation(task_id)
+                self.next_result_check = time.monotonic() + 60
+                task.update(status='CANCELING' if task['cancelRequested'] else 'RUNNING', needsResultQuery=False)
+                handle.get_result_async().add_done_callback(lambda done: self.on_result(goal_id, done))
+                if task['cancelRequested'] and not self.checking_waypoint:
+                    self.cancel_navigation(task['id'])
             except Exception as error:
-                if active and task['status'] in ('SUBMITTED', 'RUNNING', 'CANCELING'):
-                    task.update(needsResultQuery=True, message=str(error))
+                if self.current_goal(goal_id):
+                    self.navigation.update(needsResultQuery=True, message=str(error))
 
-    def on_feedback(self, task_id, message):
+    def on_feedback(self, goal_id, message):
         with self.lock:
-            if self.navigation and self.navigation['id'] == task_id:
+            if self.current_goal(goal_id) and not self.checking_waypoint:
                 self.navigation['distanceRemaining'] = message.feedback.distance_remaining
 
-    def on_result(self, task_id, future):
+    def on_result(self, goal_id, future):
         with self.lock:
-            task = self.navigation
-            if not task or task['id'] != task_id or task['status'] not in ('SUBMITTED', 'RUNNING', 'CANCELING'):
+            if not self.current_goal(goal_id) or self.checking_waypoint:
                 return
+            task = self.navigation
             try:
                 result = future.result().status
             except Exception as error:
                 task.update(needsResultQuery=True, message=str(error))
                 return
-            status, message = {
-                GoalStatus.STATUS_SUCCEEDED: ('SUCCEEDED', ''),
-                GoalStatus.STATUS_CANCELED: ('CANCELED', 'Nav2 已取消目标'),
-                GoalStatus.STATUS_ABORTED: ('FAILED', 'Nav2 已中止目标'),
-                GoalStatus.STATUS_UNKNOWN: ('FAILED', 'Nav2 无此目标或结果已过期，无法恢复'),
-            }.get(result, (None, None))
-            if status is None:
+            if result not in (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED,
+                              GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_UNKNOWN):
                 task.update(needsResultQuery=True, message=f'等待 Nav2 终态 ({result})')
                 return
-            task.update(status=status, message=message)
-            if status == 'SUCCEEDED':
-                task['distanceRemaining'] = 0.0
             self.goal_handle = None
+            self.checking_waypoint = True
+            task.update(phase='verifying', message='正在核对停车和到点位姿', needsResultQuery=False)
+            # The ROS executor must remain free to receive the stop feedback and TF.
+            threading.Thread(target=self.verify_waypoint, args=(goal_id, result), daemon=True).start()
+
+    def verify_waypoint(self, goal_id, result):
+        stopped = self.stop_motion()
+        stop_stamp = self.last_stop_sample_ns
+        deadline = time.monotonic() + 2.5
+        while True:
+            with self.lock:
+                if not self.current_goal(goal_id):
+                    return
+                task = self.navigation
+                if not stopped:
+                    self.finish_route('FAILED', '停车未确认，请现场检查；未下发下一点')
+                    return
+                if task['cancelRequested'] or result == GoalStatus.STATUS_CANCELED:
+                    self.finish_route('CANCELED', '已停止在当前点，未下发下一点')
+                    return
+                if not self.route_points or result == GoalStatus.STATUS_UNKNOWN:
+                    self.finish_route('FAILED', '无法确认原目标结果或网关已重启，未续发路线')
+                    return
+                pose = self.stopped_map_pose(stop_stamp)
+                if pose is not None:
+                    self.advance_route(result, pose)
+                    return
+                if time.monotonic() >= deadline:
+                    self.finish_route('FAILED', '未取得停稳后的有效地图位姿，未下发下一点')
+                    return
+            time.sleep(0.1)
+
+    def stopped_map_pose(self, stop_stamp):
+        if not self.route_ready():
+            return None
+        try:
+            tf = self.tf.lookup_transform('map', 'base_footprint', Time())
+        except TransformException:
+            return None
+        stamp = Time.from_msg(tf.header.stamp).nanoseconds
+        if stamp < stop_stamp or self.get_clock().now().nanoseconds - stamp > 1_000_000_000:
+            return None
+        pose = planar_pose(tf.transform.translation, tf.transform.rotation)
+        return pose if all(math.isfinite(v) for v in pose.values()) else None
+
+    def advance_route(self, result, pose):
+        task = self.navigation
+        index = task['currentPoint']
+        point = self.route_points[index - 1]
+        distance = math.hypot(pose['x'] - point['x'], pose['y'] - point['y'])
+        angle = abs(math.remainder(pose['yaw'] - point['yaw'], math.tau))
+        reached = (result == GoalStatus.STATUS_SUCCEEDED and distance <= WAYPOINT_POSITION_TOLERANCE
+                   and angle <= WAYPOINT_YAW_TOLERANCE)
+        self.checking_waypoint = False
+        task.pop('phase', None)
+        if not reached:
+            reason = ('Nav2 恢复后仍中止' if result == GoalStatus.STATUS_ABORTED else
+                      f'未达到原点位容差（偏差 {distance:.2f} m、{math.degrees(angle):.1f}°）')
+            if task['attempt'] == 1:
+                task.update(attempt=2, message=f'第 {index} 点{reason}，重试原目标')
+                self.dispatch_waypoint()
+                return
+            task['missedPoints'] = [*task['missedPoints'], {'point': index, 'reason': reason}]
+            task['message'] = f'第 {index} 点{reason}，已跳过'
+        else:
+            task['reachedCount'] += 1
+            task['message'] = ''
+        if index < task['totalPoints']:
+            task.update(currentPoint=index + 1, attempt=1)
+            self.dispatch_waypoint()
+            return
+        missed = task['missedPoints']
+        details = '；'.join(f"第 {item['point']} 点：{item['reason']}" for item in missed)
+        summary = f"到达 {task['reachedCount']}/{task['totalPoints']} 点"
+        self.finish_route(('PARTIAL' if task['reachedCount'] else 'FAILED') if missed else 'SUCCEEDED',
+                          f'{summary}，跳过 {len(missed)} 点。{details}' if missed else summary)
+
+    def finish_route(self, status, message):
+        task = self.navigation
+        if status in ('FAILED', 'CANCELED') and task['missedPoints'] and '跳过' not in message:
+            message += '。已跳过点位：' + '、'.join(str(item['point']) for item in task['missedPoints'])
+        task.update(status=status, message=message, needsResultQuery=False)
+        task.pop('phase', None)
+        if status == 'SUCCEEDED':
+            task['distanceRemaining'] = 0.0
+        self.goal_handle = None
+        self.checking_waypoint = False
+        try:
+            self.checkpoint_route()
+        except OSError:
+            self.get_logger().error('Failed to save terminal navigation state')
 
     def navigation_task(self, task_id, recover=False):
-        from unique_identifier_msgs.msg import UUID
-
         with self.lock:
             task = self.navigation
             if not task or task['id'] != task_id:
-                if not recover or len(task_id) != 36:
+                if not recover:
                     raise NavigationError(404, '网关没有此导航任务')
-                if str(uuid.UUID(task_id)) != task_id:
-                    raise ValueError('无效导航任务标识')
-                if task and task['status'] in ('SUBMITTED', 'RUNNING', 'CANCELING'):
+                if task and task['status'] in ACTIVE_ROUTE:
                     raise NavigationError(409, '网关正在跟踪其他目标')
-                if not self.navigate.server_is_ready():
-                    raise NavigationError(503, '等待 Nav2 导航服务恢复')
-                # Query the original action UUID. Recovery must never dispatch another goal.
-                task = {'id': task_id, 'status': 'SUBMITTED', 'needsResultQuery': True,
-                        'cancelRequested': False, 'message': '正在核对 Nav2 目标'}
-                self.navigation, self.goal_handle = task, None
-            if task['status'] not in ('SUBMITTED', 'RUNNING', 'CANCELING'):
-                return dict(task)
-            if not self.navigate.server_is_ready():
-                task['needsResultQuery'] = True
-                raise NavigationError(503, '等待 Nav2 导航服务恢复')
-            if task.get('needsResultQuery') or time.monotonic() >= self._next_result_check:
-                service = NavigateThroughPoses.Impl.GetResultService
-                if not hasattr(self, '_result_client'):
-                    self._result_client = self.create_client(service, '/navigate_through_poses/_action/get_result')
-                if not self._result_client.service_is_ready():
-                    raise NavigationError(503, 'Nav2 结果服务尚未就绪')
                 try:
-                    previous = getattr(self, '_result_probe', None)
-                    if previous is not None and not previous.done():
-                        self._result_client.remove_pending_request(previous)
-                    request = service.Request(goal_id=UUID(uuid=list(uuid.UUID(task_id).bytes)))
-                    future = self._result_client.call_async(request)
-                    self._result_probe = future
-                    self._next_result_check = time.monotonic() + 60
-                    task['needsResultQuery'] = False
-                    future.add_done_callback(lambda done: self.on_result(task_id, done))
-                except Exception as error:
-                    task['needsResultQuery'] = True
-                    raise NavigationError(503, str(error)) from error
+                    saved = json.loads(self.route_checkpoint.read_text(encoding='utf-8'))
+                except FileNotFoundError:
+                    saved = None
+                if not saved or saved['task']['id'] != task_id:
+                    raise NavigationError(503, '找不到当前动作检查点，请退出导航模式后重新开始')
+                self.navigation = task = saved['task']
+                self.goal_id, self.goal_handle = saved['goalId'], None
+                self.route_points = saved['points']
+                self.route_halted = self.checking_waypoint = False
+                task.update(needsResultQuery=True, cancelSent=False)
+                task.pop('phase', None)
+            if task['status'] not in ACTIVE_ROUTE or self.checking_waypoint or self.route_halted:
+                return dict(task)
+            if task.get('needsResultQuery') or time.monotonic() >= self.next_result_check:
+                if not self.result_client.service_is_ready():
+                    raise NavigationError(503, 'Nav2 结果服务尚未就绪')
+                goal_id = self.goal_id
+                previous = getattr(self, 'result_probe', None)
+                if previous is not None and not previous.done():
+                    self.result_client.remove_pending_request(previous)
+                request = NavigateToPose.Impl.GetResultService.Request(goal_id=UUID(uuid=list(uuid.UUID(goal_id).bytes)))
+                future = self.result_client.call_async(request)
+                self.result_probe = future
+                self.next_result_check = time.monotonic() + 60
+                task['needsResultQuery'] = False
+                future.add_done_callback(lambda done: self.on_result(goal_id, done))
             return dict(task)
 
     def cancel_navigation(self, task_id):
-        from action_msgs.srv import CancelGoal
-        from unique_identifier_msgs.msg import UUID
-
         with self.lock:
             task = self.navigation
             if not task or task['id'] != task_id:
                 raise NavigationError(404, '网关没有此导航任务')
-            if task['status'] not in ('SUBMITTED', 'RUNNING', 'CANCELING'):
+            if task['status'] not in ACTIVE_ROUTE or self.route_halted:
                 return dict(task)
-            if task.get('cancelSent') and (self._cancel_future.done() or time.monotonic() < self._cancel_retry_at):
+            if task.get('cancelSent') and time.monotonic() < self.cancel_retry_at:
                 return dict(task)
             task.update(status='CANCELING', cancelRequested=True, cancelRejected=False)
-            if self.goal_handle is None and 'needsResultQuery' not in task:
-                return dict(task)  # The acceptance callback will send this cancellation.
+            if self.checking_waypoint or (self.goal_handle is None and self.route_points and not task.get('needsResultQuery')):
+                return dict(task)  # Verification or the acceptance callback handles it.
+            goal_id = self.goal_id
             try:
                 if self.goal_handle is not None:
                     future = self.goal_handle.cancel_goal_async()
                 else:
-                    if not hasattr(self, '_cancel_client'):
-                        self._cancel_client = self.create_client(CancelGoal, '/navigate_through_poses/_action/cancel_goal')
-                    if not self._cancel_client.service_is_ready():
+                    if not self.cancel_client.service_is_ready():
                         raise NavigationError(503, 'Nav2 取消服务尚未就绪')
                     request = CancelGoal.Request()
-                    request.goal_info.goal_id = UUID(uuid=list(uuid.UUID(task_id).bytes))
-                    future = self._cancel_client.call_async(request)
+                    request.goal_info.goal_id = UUID(uuid=list(uuid.UUID(goal_id).bytes))
+                    future = self.cancel_client.call_async(request)
                 task['cancelSent'] = True
-                self._cancel_retry_at = time.monotonic() + 10
-                self._cancel_future = future
-                future.add_done_callback(lambda done: self._on_cancel_response(task_id, done))
+                self.cancel_retry_at = time.monotonic() + 10
+                self.cancel_future = future
+                future.add_done_callback(lambda done: self.on_cancel_response(goal_id, done))
             except Exception as error:
                 task.update(cancelSent=False, message=str(error))
                 raise NavigationError(503, str(error)) from error
             return dict(task)
 
-    def _on_cancel_response(self, task_id, future):
+    def on_cancel_response(self, goal_id, future):
         with self.lock:
-            task = self.navigation
-            if not task or task['id'] != task_id or task['status'] != 'CANCELING' or future is not self._cancel_future:
+            if not self.current_goal(goal_id) or self.checking_waypoint or future is not self.cancel_future:
                 return
+            task = self.navigation
             try:
                 response = future.result()
             except Exception as error:
                 task.update(cancelSent=False, message=str(error))
                 return
-            if not any(bytes(info.goal_id.uuid) == uuid.UUID(task_id).bytes for info in response.goals_canceling):
-                if response.return_code in (response.ERROR_UNKNOWN_GOAL_ID, response.ERROR_GOAL_TERMINATED):
-                    task.update(needsResultQuery=True, message='正在查询取消时的 Nav2 最终结果')
-                    return
-                task.update(status='RUNNING', cancelRequested=False, cancelSent=False, cancelRejected=True,
-                            message=f'Nav2 未接受取消请求 ({response.return_code})')
+            if any(bytes(info.goal_id.uuid) == uuid.UUID(goal_id).bytes for info in response.goals_canceling):
+                return
+            if response.return_code in (response.ERROR_UNKNOWN_GOAL_ID, response.ERROR_GOAL_TERMINATED):
+                task.update(needsResultQuery=True, message='正在查询取消时的 Nav2 最终结果')
+            else:
+                task.update(cancelSent=False, cancelRejected=True,
+                            message=f'Nav2 未接受取消请求 ({response.return_code})，不再续发路线')
+
+    def halt_route(self):
+        with self.lock:
+            self.route_halted = True
 
     def retire_navigation(self, task_id=None):
-        # Called after the navigation mode has exited, independently of publishing zero velocity.
         with self.lock:
             task = self.navigation
             if not task or (task_id is not None and task['id'] != task_id):
                 return None
-            if task['status'] in ('SUBMITTED', 'RUNNING', 'CANCELING'):
-                task.update(status='CANCELED', message='导航模式已退出')
-                self.goal_handle = None
+            if task['status'] in ACTIVE_ROUTE:
+                self.finish_route('CANCELED', '导航模式已退出')
             return dict(task)
 
 
@@ -837,13 +980,14 @@ class GatewayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             data = self.read_json() if self.path in (
-                '/internal/initialpose', '/internal/robot/cmd_vel', '/internal/navigation/start'
+                '/internal/initialpose', '/internal/robot/reset-localization', '/internal/robot/cmd_vel',
+                '/internal/navigation/start'
             ) else {}
             if self.path == '/internal/initialpose':
                 self.node.set_initial_pose(data)
                 self.send_json({'ok': True})
             elif self.path == '/internal/robot/reset-localization':
-                self.node.reset_pose_confirmation()
+                self.node.reset_pose_confirmation(data)
                 self.send_json({'ok': True})
             elif self.path == '/internal/robot/cmd_vel':
                 self.node.command_velocity(data)
@@ -855,6 +999,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     200 if acknowledged else 503)
             elif self.path == '/internal/navigation/start':
                 self.send_json(self.node.start_navigation(data), 202)
+            elif self.path == '/internal/navigation/halt':
+                self.node.halt_route()
+                self.send_json({'ok': True})
             elif self.path.startswith('/internal/navigation/') and self.path.endswith('/retire'):
                 task = self.node.retire_navigation(self.path.split('/')[-2])
                 if task is None:

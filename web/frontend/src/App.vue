@@ -19,6 +19,7 @@ const routes = ref([])
 const users = ref([])
 const taskHistory = ref([])
 const selectedMapId = ref('')
+const useMappingStart = ref(true)
 const selectedRouteId = ref(null)
 const mapName = ref('')
 const savedGrid = shallowRef(null)
@@ -50,6 +51,7 @@ let historyRequest = 0
 
 const isAdmin = computed(() => me.value?.role === 'ADMIN')
 const selectedMap = computed(() => maps.value.find(map => map.id === selectedMapId.value))
+watch(selectedMapId, () => { useMappingStart.value = true })
 const selectedRoute = computed(() => routes.value.find(route => route.id === selectedRouteId.value))
 const hasStatus = computed(() => runtime.value.mode !== 'UNKNOWN')
 const selectedGrid = computed(() => savedGrid.value?.id === selectedMapId.value ? savedGrid.value : null)
@@ -78,7 +80,8 @@ const modeLabel = computed(() => {
   if (state.navigationProcessRunning) {
     if (!state.carReady) return '等待整机就绪'
     if (!localizationReady.value) return '等待定位服务'
-    if (!state.ros.poseConfirmed) return '等待初始位姿'
+    if (state.ros.initialPoseStatus === 'pending') return '等待发布建图起点位姿'
+    if (!state.ros.poseConfirmed) return state.ros.initialPoseStatus === 'submitted' ? '等待 AMCL 确认位姿' : '等待手动设置初始位姿'
     if (!state.navigationRunning) return '等待 Nav2 就绪'
   }
   return { STOPPED: '未启动', STARTING: '等待整机就绪', READY: '整机运行', MAPPING: '建图中', NAVIGATION: '导航模式' }[state.mode] || '等待运行状态'
@@ -98,8 +101,15 @@ const carReadinessText = computed(() => {
   if (diagnostics.scanReady === false) waiting.push('激光扫描 /scan')
   return waiting.length ? `等待 ${waiting.join('；')}` : '等待整机就绪确认'
 })
-const taskLabel = computed(() => ({ SUBMITTED: '正在提交', RUNNING: '执行中', CANCELING: '正在取消', SUCCEEDED: '到达成功', FAILED: '导航失败', CANCELED: '已取消' }[task.value?.status] || '暂无任务'))
-const taskStatusLabel = status => ({ SUBMITTED: '正在提交', RUNNING: '执行中', CANCELING: '正在取消', SUCCEEDED: '到达成功', FAILED: '导航失败', CANCELED: '已取消' }[status] || status)
+const taskStatusLabel = status => ({ SUBMITTED: '正在提交', RUNNING: '执行中', CANCELING: '正在取消', SUCCEEDED: '全部到达', PARTIAL: '完成（有漏点）', FAILED: '导航失败', CANCELED: '已取消' }[status] || status)
+const taskLabel = computed(() => task.value?.phase === 'verifying' ? '确认停稳与到点' : taskStatusLabel(task.value?.status) || '暂无任务')
+const taskProgress = computed(() => {
+  const item = task.value
+  if (!item?.totalPoints) return '任务状态实时更新'
+  const progress = `已到 ${item.reachedCount}/${item.totalPoints} 点`
+  if (!activeTask(item)) return progress
+  return `第 ${item.currentPoint}/${item.totalPoints} 点${item.attempt > 1 ? ' · 重试' : ''} · ${progress}`
+})
 
 function activeTask(item) {
   return ['SUBMITTED', 'RUNNING', 'CANCELING'].includes(item?.status)
@@ -342,7 +352,10 @@ async function saveMap() {
 }
 
 async function prepareNavigation() {
-  if (canPrepare.value) await runAction('/api/navigation/prepare', { mapId: selectedMapId.value })
+  if (canPrepare.value) await runAction('/api/navigation/prepare', {
+    mapId: selectedMapId.value,
+    useMappingStart: !!selectedMap.value?.mappingStartPose && useMappingStart.value,
+  })
 }
 
 function mapClick(point) {
@@ -445,7 +458,7 @@ async function deleteRoute(route) {
 async function startRoute() {
   if (!canStartRoute.value) return
   const result = await runAction('/api/navigation/start', { routeId: selectedRoute.value.id })
-  if (result) task.value = { id: result.id, status: result.status }
+  if (result) task.value = result
   else if (me.value) await loadTaskHistory(true).catch(showError)
 }
 
@@ -575,7 +588,7 @@ onBeforeUnmount(() => {
           <article class="stat-card"><div class="stat-icon blue-icon">◉</div><div><small>整机状态</small><strong>{{ !hasStatus ? '状态未知' : runtime.carRunning ? '运行中' : runtime.carProcessRunning ? '等待整机就绪' : '已停止' }}</strong><em>{{ carReadinessText }}</em></div></article>
           <article class="stat-card"><div class="stat-icon violet-icon">⌖</div><div><small>当前地图</small><strong>{{ liveMode === 'mapping' ? 'SLAM 实时地图' : displayedMapId || '未选择' }}</strong><em>{{ dashboardGrid?.ready ? (liveGrid ? '实时地图已接收' : '已加载保存地图') : '等待地图数据' }}</em></div></article>
           <article class="stat-card"><div class="stat-icon green-icon">➤</div><div><small>机器人定位</small><strong>{{ livePose ? (runtime.ros?.poseConfirmed ? '已确认' : '定位中') : '等待定位' }}</strong><em v-if="livePose">X {{ livePose.x.toFixed(2) }} · Y {{ livePose.y.toFixed(2) }} m</em><em v-else>等待定位信息</em></div></article>
-          <article class="stat-card"><div class="stat-icon amber-icon">◷</div><div><small>导航任务</small><strong>{{ taskLabel }}</strong><em>{{ task?.status === 'RUNNING' && task.distanceRemaining != null ? `剩余 ${Number(task.distanceRemaining).toFixed(1)} m` : '任务状态实时更新' }}</em></div></article>
+          <article class="stat-card"><div class="stat-icon amber-icon">◷</div><div><small>导航任务</small><strong>{{ taskLabel }}</strong><em>{{ taskProgress }}</em></div></article>
         </div>
 
         <div class="workspace-grid">
@@ -620,6 +633,11 @@ onBeforeUnmount(() => {
               <div class="section-title"><span class="step-number green-step">{{ isAdmin ? '03' : '01' }}</span><div><strong>导航地图</strong><small>选择地图并启动 Nav2</small></div></div>
               <div class="field-label">待加载地图</div>
               <select v-model="selectedMapId" class="wide-select" :disabled="busy" @change="selectMap"><option value="">选择地图</option><option v-for="map in maps" :key="map.id" :value="map.id">{{ map.name }}</option></select>
+              <template v-if="selectedMap?.mappingStartPose">
+                <label class="mapping-start-option"><input v-model="useMappingStart" type="checkbox" :disabled="busy" /> 使用建图起点作为初始位姿</label>
+                <small v-if="useMappingStart">车不在建图起点或朝向不同时，取消勾选，启动后手动定位。</small>
+              </template>
+              <small v-else-if="selectedMap" class="mapping-start-option">此地图未记录建图起点，启动后手动定位。</small>
               <div class="button-row nav-mode-actions"><button class="primary-button full-button nav-start" :disabled="busy || !canPrepare" @click="prepareNavigation">{{ runtime.navigationProcessRunning && !runtime.navigationRunning && runtime.activeMap === selectedMapId ? '已加载所选地图' : runtime.navigationRunning ? '加载所选地图' : '启动导航模式' }}<span>→</span></button><button class="secondary-button" :disabled="busy || !runtime.navigationProcessRunning" @click="runAction('/api/navigation/stop')">退出导航</button></div>
               <small>{{ runtime.navigationProcessRunning ? `运行地图 ${runtime.activeMap} · ${runtime.navigationRunning ? 'Nav2 已就绪' : '等待 Nav2 激活'}` : runtime.carRunning ? '整机已就绪，可加载导航地图' : '等待整机就绪' }}</small>
             </div>
@@ -634,6 +652,8 @@ onBeforeUnmount(() => {
               <div class="section-title"><span class="step-number blue-step">{{ isAdmin ? '05' : '03' }}</span><div><strong>巡检路线</strong><small>选择并执行已保存路线</small></div></div>
               <select v-model.number="selectedRouteId" class="wide-select"><option :value="null">选择路线</option><option v-for="route in routes" :key="route.id" :value="route.id">{{ route.name }} · {{ route.mapId }}</option></select>
               <div class="button-row route-actions"><button class="primary-button" :disabled="busy || !canStartRoute" @click="startRoute">开始导航</button><button class="secondary-button danger-text" :disabled="busy || !task?.id || !['RUNNING','SUBMITTED'].includes(task.status)" @click="cancelRoute">取消任务</button></div>
+              <p v-if="activeTask(task) && task.missedPoints?.length" class="inline-tip">已跳过点位：{{ task.missedPoints.map(item => item.point).join('、') }}</p>
+              <p v-if="task?.message" class="inline-tip">{{ task.message }}</p>
               <p v-if="selectedRoute && selectedRoute.mapId !== selectedMapId" class="inline-tip">该路线使用地图 {{ selectedRoute.mapId }}，请切换到对应地图。</p>
               <p v-else-if="selectedRoute && runtime.navigationRunning && selectedRoute.mapId !== runtime.activeMap" class="inline-tip">请先加载路线地图 {{ selectedRoute.mapId }}，当前运行地图为 {{ runtime.activeMap }}。</p>
             </div>
@@ -656,7 +676,7 @@ onBeforeUnmount(() => {
             <div class="panel-heading"><div><div class="eyebrow">MAP EDITOR</div><h3>{{ routeEditor ? (editingRouteId ? '编辑路线' : '新建路线') : selectedRoute?.name || '路线预览' }}</h3></div>
               <div class="map-heading-actions"><select v-model="selectedMapId" class="map-select" aria-label="选择保存地图" :disabled="busy" @change="selectMap"><option v-for="map in maps" :key="map.id" :value="map.id">{{ map.name }}</option></select></div>
             </div>
-            <div v-if="routeEditor" class="route-edit-toolbar"><input v-model="draftName" placeholder="路线名称" /><span>点击添加，拖动点位微调</span><button class="text-button" @click="draftPoints = []">清空点位</button></div>
+            <div v-if="routeEditor" class="route-edit-toolbar"><input v-model="draftName" placeholder="路线名称" /><span>点击添加，拖动改位置，下方改到点朝向</span><button class="text-button" @click="draftPoints = []">清空点位</button></div>
             <div class="route-map"><MapCanvas :grid="selectedGrid" source-label="已保存地图" :points="visiblePoints" :mode="routeEditor && !busy ? 'route' : 'view'" @map-click="mapClick" @point-move="moveDraftPoint" /></div>
             <div v-if="routeEditor && draftPoints.length" class="route-point-list">
               <div class="route-point-heading"><strong>路线点位</strong><span>可拖动、排序和修改坐标及朝向</span></div>
@@ -684,7 +704,7 @@ onBeforeUnmount(() => {
         <section class="panel users-table-panel">
           <div v-if="!taskHistory.length" class="list-empty">暂无导航记录</div>
           <div v-else class="table-scroll"><table><thead><tr><th>任务</th><th>路线</th><th>地图</th><th>操作人</th><th>结果</th><th>开始时间</th><th>结束时间</th></tr></thead><tbody>
-            <tr v-for="item in taskHistory" :key="item.id"><td>#{{ item.id }}</td><td>{{ item.routeName }}</td><td>{{ item.mapId }}</td><td>{{ item.username }}</td><td>{{ taskStatusLabel(item.status) }}</td><td>{{ item.startedAt }}</td><td>{{ item.endedAt || '—' }}</td></tr>
+            <tr v-for="item in taskHistory" :key="item.id"><td>#{{ item.id }}</td><td>{{ item.routeName }}</td><td>{{ item.mapId }}</td><td>{{ item.username }}</td><td>{{ taskStatusLabel(item.status) }}<small v-if="item.message" class="task-detail">{{ item.message }}</small></td><td>{{ item.startedAt }}</td><td>{{ item.endedAt || '—' }}</td></tr>
           </tbody></table></div>
         </section>
       </section>

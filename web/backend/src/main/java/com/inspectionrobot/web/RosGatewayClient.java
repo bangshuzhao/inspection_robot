@@ -121,8 +121,16 @@ public class RosGatewayClient {
             .body(Map.of()).retrieve().toBodilessEntity();
     }
 
+    public void haltRoute() {
+        client.post().uri("/internal/navigation/halt").retrieve().toBodilessEntity();
+    }
+
     public void resetLocalization() {
+        resetLocalization(Map.of());
+    }
+
+    public void resetLocalization(Map<String, Object> options) {
         client.post().uri("/internal/robot/reset-localization").contentType(MediaType.APPLICATION_JSON)
-            .body(Map.of()).retrieve().toBodilessEntity();
+            .body(options).retrieve().toBodilessEntity();
     }
 }

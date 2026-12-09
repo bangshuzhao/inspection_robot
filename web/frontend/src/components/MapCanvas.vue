@@ -150,6 +150,28 @@ function draw() {
     ctx.strokeStyle = '#3979ed'
     ctx.stroke()
     ctx.setLineDash([])
+    props.points.forEach(point => {
+      const p = worldToCanvas(point)
+      ctx.save()
+      ctx.translate(p.x, p.y)
+      ctx.rotate(-((point.yaw ?? 0) - (grid.origin?.yaw || 0)))
+      ctx.beginPath()
+      ctx.moveTo(8, -2)
+      ctx.lineTo(19, -2)
+      ctx.lineTo(19, -6)
+      ctx.lineTo(29, 0)
+      ctx.lineTo(19, 6)
+      ctx.lineTo(19, 2)
+      ctx.lineTo(8, 2)
+      ctx.closePath()
+      ctx.lineJoin = 'round'
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineWidth = 2
+      ctx.fillStyle = '#8a3bd0'
+      ctx.stroke()
+      ctx.fill()
+      ctx.restore()
+    })
     props.points.forEach((point, index) => {
       const p = worldToCanvas(point)
       ctx.beginPath()
@@ -266,6 +288,7 @@ watch(() => props.points, draw, { deep: true })
     <div v-if="grid?.ready" class="map-hud map-hud-bottom">
       <span>{{ grid.width }} × {{ grid.height }} px</span>
       <span>{{ Number(grid.resolution).toFixed(3) }} m / px</span>
+      <span v-if="points.length" class="heading-legend"><b>➜</b> 紫色箭头：到点朝向</span>
       <span v-if="cloud?.ready">{{ cloud.sourceFrame }} → map</span>
       <span v-if="pose">X {{ pose.x.toFixed(2) }} · Y {{ pose.y.toFixed(2) }} m</span>
     </div>

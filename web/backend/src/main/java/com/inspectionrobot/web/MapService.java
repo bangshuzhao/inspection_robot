@@ -10,8 +10,11 @@ import org.yaml.snakeyaml.Yaml;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -32,15 +35,19 @@ public class MapService {
     }
 
     public Map<String, Object> get(String id) {
-        if (id == null || !id.matches("[A-Za-z0-9_-]+")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "地图名称无效");
-        File file = mapDirectory.resolve(id + ".yaml").toFile();
-        if (!file.isFile()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "地图不存在");
-        return readMap(file);
+        return readMap(yamlPath(id).toFile());
     }
 
     public Path yamlPath(String id) {
-        get(id);
-        return mapDirectory.resolve(id + ".yaml");
+        if (id == null || !id.matches("[A-Za-z0-9_-]+")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "地图名称无效");
+        Path file = mapDirectory.resolve(id + ".yaml");
+        if (!Files.isRegularFile(file)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "地图不存在");
+        return file;
+    }
+
+    public void saveMappingStart(String id, Map<?, ?> pose) throws IOException {
+        var values = List.of(pose.get("x"), pose.get("y"), pose.get("yaw"));
+        Files.writeString(yamlPath(id), "\nmapping_start_pose: " + values + "\n", StandardOpenOption.APPEND);
     }
 
     private Map<String, Object> readMap(File file) {
@@ -56,8 +63,13 @@ public class MapService {
             double yaw = ((Number) origin.get(2)).doubleValue();
             db.update("INSERT OR REPLACE INTO map_catalog VALUES(?,?,?,?,?,?,?,?)",
                 id, id, file.getAbsolutePath(), image.toString(), resolution, x, y, yaw);
-            return Map.of("id", id, "name", id, "resolution", resolution,
-                "origin", List.of(x, y, yaw), "imageUrl", "/api/maps/" + id + "/image");
+            var map = new HashMap<>(Map.of("id", id, "name", id, "resolution", resolution,
+                "origin", List.of(x, y, yaw), "imageUrl", "/api/maps/" + id + "/image"));
+            if (data.get("mapping_start_pose") instanceof List<?> start && start.size() == 3
+                    && start.stream().allMatch(value -> value instanceof Number number && Double.isFinite(number.doubleValue()))) {
+                map.put("mappingStartPose", Map.of("x", start.get(0), "y", start.get(1), "yaw", start.get(2)));
+            }
+            return map;
         } catch (IOException exception) {
             throw new IllegalStateException(exception);
         }
