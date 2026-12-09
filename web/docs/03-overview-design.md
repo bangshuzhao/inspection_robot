@@ -53,13 +53,13 @@ Spring Boot 提供 REST API、登录授权、SQLite 数据访问和 ROS 进程�
 
 ## 5. 主要状态
 
-整机状态由后端管理的 launch 进程确定：
+运行模式由 launch 生命周期与 ROS 就绪状态共同确定。整机要求底盘、雷达、IMU、相机等关键驱动节点在线，且里程计和雷达点云持续更新；建图要求 `slam_toolbox` 与地图位姿就绪；导航要求底盘就绪且 Nav2 导航 Action Server 可用。启动过程中显示 `STARTING`。
 
 ```text
-STOPPED --启动整机--> READY
-READY --开始建图--> MAPPING
-READY --选择地图并启动导航--> NAVIGATION
-MAPPING --启动导航--> NAVIGATION
+STOPPED --启动整机--> STARTING --底盘与传感器就绪--> READY
+READY --开始建图--> STARTING --SLAM 与地图就绪--> MAPPING
+READY --选择地图并启动导航--> STARTING --Nav2 就绪--> NAVIGATION
+MAPPING --启动导航--> STARTING --Nav2 就绪--> NAVIGATION
 NAVIGATION --退出导航--> READY
 任意运行状态 --关闭整机--> STOPPED
 ```
@@ -93,6 +93,6 @@ erDiagram
 
 ## 8. 部署结构
 
-Web 后端、本机 Redis、ROS 网关和机器人 ROS 节点部署在同一台 Ubuntu 电脑。Spring Boot 同时提供编译后的 Vue 静态页面。浏览器访问 `http://电脑IP:8080`。
+Web 后端、本机 Redis、ROS 网关和机器人 ROS 节点部署在同一台 Ubuntu 电脑。Spring Boot 同时提供编译后的 Vue 静态页面。浏览器在运行 ROS 的本机访问 `http://127.0.0.1:8080`。
 
-启动入口为 `web/start.sh`。它加载 ROS Humble 和工作区环境，启动 Redis，构建 Vue 与 Spring Boot，并运行服务。
+首次启动时通过 `ADMIN_PASSWORD` 设置管理员密码。启动入口 `web/start.sh` 加载 ROS Humble 和工作区环境，启动 Redis，安装锁定的 Vue 依赖，构建前后端并运行服务。

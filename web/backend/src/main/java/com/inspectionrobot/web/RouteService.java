@@ -3,6 +3,7 @@ package com.inspectionrobot.web;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
@@ -39,6 +40,7 @@ public class RouteService {
         return id;
     }
 
+    @Transactional
     public void update(long id, String name, String mapId, List<Map<String, Object>> points) {
         if (db.update("UPDATE route SET name=?,map_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", name, mapId, id) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "路线不存在");

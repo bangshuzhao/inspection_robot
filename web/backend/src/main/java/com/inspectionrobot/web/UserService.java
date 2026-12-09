@@ -26,8 +26,20 @@ public class UserService implements UserDetailsService, ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        db.update("INSERT OR IGNORE INTO app_user(username,password_hash,role) VALUES(?,?,?)",
-            "admin", passwords.encode(adminPassword), "ADMIN");
+        String hash = db.query("SELECT password_hash FROM app_user WHERE username='admin'",
+            rs -> rs.next() ? rs.getString(1) : null);
+        boolean oldDefault = hash != null && passwords.matches("admin123", hash);
+        if (hash == null || oldDefault) {
+            if (adminPassword.isBlank() || "admin123".equals(adminPassword)) {
+                throw new IllegalStateException("首次启动或替换旧默认密码时请设置新的 ADMIN_PASSWORD");
+            }
+            if (oldDefault) {
+                db.update("UPDATE app_user SET password_hash=? WHERE username='admin'", passwords.encode(adminPassword));
+            } else {
+                db.update("INSERT INTO app_user(username,password_hash,role) VALUES(?,?,?)",
+                    "admin", passwords.encode(adminPassword), "ADMIN");
+            }
+        }
     }
 
     @Override

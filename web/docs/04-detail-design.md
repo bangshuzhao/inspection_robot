@@ -17,8 +17,8 @@ web/
 │       │   └── RosGatewayClient.java
 │       └── resources/         application.yml、schema.sql
 ├── ros/gateway.py             ROS 2 与后端之间的单文件网关
-├── docs/                      四份项目设计文档
-├── data/                      SQLite 数据库和运行日志
+├── docs/                      项目设计与版本更新文档
+├── data/                      SQLite、日志和 ROS 进程组记录
 ├── start.sh
 └── README.md
 ```
@@ -31,7 +31,7 @@ web/
 4. 登录会话存入 Redis，有效期 12 小时。
 5. 后续 API 根据角色限制操作：管理员接口使用 `hasRole('ADMIN')`，路线写接口允许 `USER` 和 `ADMIN`。
 
-首次启动创建 `admin` 账号。初始密码为 `admin123`，可通过环境变量 `ADMIN_PASSWORD` 设置。
+首次启动时通过环境变量 `ADMIN_PASSWORD` 创建 `admin` 账号；没有默认密码。管理员账号写入 SQLite，已有账号不会被环境变量覆盖。
 
 ## 3. 地图工作流
 
@@ -121,9 +121,9 @@ cd /home/ubuntu/share/yuhesen/inspection_robot/web
 ./start.sh
 ```
 
-`start.sh` 会加载 ROS 环境，检查本机 Redis；服务未运行时启动 Redis，然后构建前端与后端并运行 Spring Boot。访问 `http://localhost:8080`；局域网访问时将 `localhost` 替换为机器人电脑 IP。
+`start.sh` 会加载 ROS 环境，检查本机 Redis；服务未运行时启动 Redis，然后按锁文件安装前端依赖，构建前端与后端并运行 Spring Boot。Web 服务绑定 `127.0.0.1:8080`。
 
-退出 Web 服务使用 `Ctrl+C`。后端退出时结束由它启动的 ROS 网关和 launch 子进程。整机也可以在网页中由管理员关闭。
+退出 Web 服务使用 `Ctrl+C`。后端退出时先结束 SLAM/Nav2 launch，再发布并确认零速度，最后结束底盘与 ROS 网关进程组。各进程组的唯一标记保存在 `data/ros-process-groups`，Web 异常退出后再次启动会回收记录内仍存活的进程组。整机也可以在网页中由管理员关闭。
 
 ## 9. 验收步骤
 
@@ -134,3 +134,14 @@ cd /home/ubuntu/share/yuhesen/inspection_robot/web
 5. 使用管理员和普通用户分别创建路线，在地图上添加停靠点并保存。
 6. 启动路线，检查 Nav2 执行状态、剩余距离和到达结果；执行取消操作。
 7. 确认管理员和普通用户都能新建、编辑、删除路线；确认普通用户不能启动整机。
+
+
+## 10. v1.1 状态、点云与遥控
+
+`GET /api/runtime` 汇总 ROS 网关状态与 launch 生命周期。整机就绪要求底盘、雷达、IMU、相机等关键驱动节点在线，且底盘里程计和雷达点云持续更新；建图状态要求 `slam_toolbox`、SLAM 位姿和地图数据可用；导航状态要求底盘就绪且 Nav2 导航 Action Server 可响应。
+
+初始位姿发布后，网关等待时间戳更新的 `/amcl_pose`。切换导航地图时清除上一轮定位确认。导航 API 在服务端和 ROS 网关各检查一次底盘、Nav2 与定位状态。
+
+点云按消息时间戳用 TF 变换到 `map`，叠加在主页地图。网关把变换后的点投到 `OccupancyGrid`，以周围一格内存在占用值不低于 50 的栅格作为命中，返回 `matchScore`。该比例只显示地图一致性，不回写机器人位姿。
+
+管理员建图页面通过 `POST /api/robot/cmd_vel` 进行按住式遥控；后端仅在建图模式接受非零速度，松开按钮发布零速度。停止 Nav2 或 SLAM 时，后端先等待对应 launch 进程组退出，再发布并确认零速度；整机关闭时随后停止底盘进程组，并更新任务终态。

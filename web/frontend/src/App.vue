@@ -22,7 +22,6 @@ const liveCloud = ref({ ready: false, status: 'waiting_cloud', pointCount: 0, po
 const mapMode = ref('view')
 const initialYaw = ref(0)
 const pendingPose = ref(null)
-const poseSubmitted = ref(false)
 const task = ref(null)
 const busy = ref(false)
 const notice = ref('')
@@ -34,6 +33,7 @@ const draftPoints = ref([])
 const userForm = ref({ username: '', password: '', role: 'USER' })
 let timer
 let cloudTimer
+let teleopTimer
 let mapVersion = -1
 
 const isAdmin = computed(() => me.value?.role === 'ADMIN')
@@ -45,7 +45,7 @@ const visiblePoints = computed(() => {
   return selectedRoute.value?.mapId === selectedMapId.value ? selectedRoute.value.points : []
 })
 const canvasMode = computed(() => view.value === 'routes' && routeEditor.value ? 'route' : mapMode.value)
-const modeLabel = computed(() => ({ STOPPED: '未启动', READY: '整机运行', MAPPING: '建图中', NAVIGATION: '导航模式' }[runtime.value.mode] || '连接中'))
+const modeLabel = computed(() => ({ STOPPED: '未启动', STARTING: '启动中', READY: '整机运行', MAPPING: '建图中', NAVIGATION: '导航模式' }[runtime.value.mode] || '连接中'))
 const taskLabel = computed(() => ({ SUBMITTED: '正在提交', RUNNING: '执行中', CANCELING: '正在取消', SUCCEEDED: '到达成功', FAILED: '导航失败', CANCELED: '已取消' }[task.value?.status] || '暂无任务'))
 const taskStatusLabel = status => ({ SUBMITTED: '正在提交', RUNNING: '执行中', CANCELING: '正在取消', SUCCEEDED: '到达成功', FAILED: '导航失败', CANCELED: '已取消' }[status] || status)
 
@@ -141,6 +141,7 @@ async function signIn() {
 }
 
 async function signOut() {
+  stopTeleop()
   await api('/api/logout', { method: 'POST' })
   clearInterval(timer)
   clearInterval(cloudTimer)
@@ -162,7 +163,7 @@ async function runAction(path, body = {}) {
   try {
     const result = await api(path, { method: 'POST', body: JSON.stringify(body) })
     notice.value = result?.message || '操作已完成'
-    await refresh()
+    await refresh().catch(() => {})
     return result
   } catch (cause) {
     showError(cause)
@@ -172,8 +173,13 @@ async function runAction(path, body = {}) {
 }
 
 async function selectMap() {
+  if (routeEditor.value) {
+    routeEditor.value = false
+    editingRouteId.value = null
+    draftName.value = ''
+    draftPoints.value = []
+  }
   liveGrid.value = null
-  poseSubmitted.value = false
   pendingPose.value = null
   try {
     await loadSavedMap()
@@ -195,10 +201,32 @@ async function saveMap() {
 }
 
 async function prepareNavigation() {
-  if (!selectedMapId.value) return
-  poseSubmitted.value = false
+  if (!selectedMapId.value || !runtime.value.ros?.carReady) return
   pendingPose.value = null
   await runAction('/api/navigation/prepare', { mapId: selectedMapId.value })
+}
+
+function sendTeleop(linearX, angularZ) {
+  api('/api/robot/cmd_vel', {
+    method: 'POST',
+    body: JSON.stringify({ linearX, angularZ }),
+  }).catch(showError)
+}
+
+function holdTeleop(linearX, angularZ) {
+  stopTeleop()
+  sendTeleop(linearX, angularZ)
+  teleopTimer = setInterval(() => sendTeleop(linearX, angularZ), 200)
+}
+
+function stopTeleop() {
+  if (!teleopTimer) return
+  clearInterval(teleopTimer)
+  teleopTimer = null
+  api('/api/robot/cmd_vel', {
+    method: 'POST',
+    body: JSON.stringify({ linearX: 0, angularZ: 0 }),
+  }).catch(() => {})
 }
 
 function mapClick(point) {
@@ -238,7 +266,6 @@ async function publishPose() {
   if (result) {
     mapMode.value = 'view'
     pendingPose.value = null
-    poseSubmitted.value = true
     notice.value = '初始位姿已发布，等待定位更新'
   }
 }
@@ -291,7 +318,9 @@ async function deleteRoute(route) {
 }
 
 async function startRoute() {
-  if (!selectedRoute.value) return
+  const ros = runtime.value.ros || {}
+  if (!selectedRoute.value || !ros.carReady || !ros.nav2Ready || !ros.poseConfirmed ||
+      selectedRoute.value.mapId !== selectedMapId.value) return
   const result = await runAction('/api/navigation/start', { routeId: selectedRoute.value.id })
   if (result) task.value = { id: result.id, status: result.status }
 }
@@ -331,6 +360,7 @@ async function saveUser(user) {
 }
 
 async function openView(next) {
+  stopTeleop()
   view.value = next
   routeEditor.value = false
   mapMode.value = 'view'
@@ -351,6 +381,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearInterval(timer)
   clearInterval(cloudTimer)
+  stopTeleop()
 })
 </script>
 
@@ -412,9 +443,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="stat-grid">
-          <article class="stat-card"><div class="stat-icon blue-icon">◉</div><div><small>整机状态</small><strong>{{ runtime.carRunning ? '运行中' : '已停止' }}</strong><em>{{ runtime.carRunning ? '传感器与底盘已启动' : '等待管理员启动' }}</em></div></article>
+          <article class="stat-card"><div class="stat-icon blue-icon">◉</div><div><small>整机状态</small><strong>{{ runtime.carRunning ? '运行中' : runtime.mode === 'STARTING' ? '启动中' : '已停止' }}</strong><em>{{ runtime.carRunning ? '底盘与传感器数据正常' : runtime.mode === 'STARTING' ? '等待 ROS 节点和传感器数据' : '等待管理员启动' }}</em></div></article>
           <article class="stat-card"><div class="stat-icon violet-icon">⌖</div><div><small>当前地图</small><strong>{{ runtime.activeMap || selectedMap?.name || '未选择' }}</strong><em>{{ runtime.ros?.mapReady ? '地图数据正常' : '等待地图数据' }}</em></div></article>
-          <article class="stat-card"><div class="stat-icon green-icon">➤</div><div><small>机器人定位</small><strong>{{ runtime.ros?.poseReady ? '已定位' : '未定位' }}</strong><em v-if="runtime.ros?.pose">X {{ runtime.ros.pose.x.toFixed(2) }} · Y {{ runtime.ros.pose.y.toFixed(2) }} m</em><em v-else>等待定位信息</em></div></article>
+          <article class="stat-card"><div class="stat-icon green-icon">➤</div><div><small>机器人定位</small><strong>{{ runtime.ros?.poseConfirmed ? '已确认' : runtime.ros?.poseReady ? '定位中' : '未定位' }}</strong><em v-if="runtime.ros?.pose">X {{ runtime.ros.pose.x.toFixed(2) }} · Y {{ runtime.ros.pose.y.toFixed(2) }} m</em><em v-else>等待定位信息</em></div></article>
           <article class="stat-card"><div class="stat-icon amber-icon">◷</div><div><small>导航任务</small><strong>{{ taskLabel }}</strong><em>{{ task?.status === 'RUNNING' ? `剩余 ${Number(runtime.ros?.navigation?.distanceRemaining || 0).toFixed(1)} m` : '任务状态实时更新' }}</em></div></article>
         </div>
 
@@ -428,7 +459,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="map-canvas-wrap"><MapCanvas :grid="visibleGrid" :pose="runtime.ros?.pose" :points="visiblePoints" :cloud="liveCloud" :mode="canvasMode" @map-click="mapClick" /></div>
-            <div class="map-legend"><span><i class="legend-robot"></i>机器人位置</span><span><i class="legend-route"></i>路线点位</span><span><i class="legend-cloud"></i>实时雷达点</span><span class="map-source">{{ liveGrid ? 'ROS 实时地图' : selectedMap ? '已保存地图' : '等待地图' }}</span></div>
+            <div class="map-legend"><span><i class="legend-robot"></i>机器人位置</span><span><i class="legend-route"></i>路线点位</span><span><i class="legend-cloud"></i>实时雷达点</span><span>{{ liveCloud.ready && liveCloud.matchScore != null ? `栅格匹配 ${Math.round(liveCloud.matchScore * 100)}%` : '栅格匹配等待中' }}</span><span class="map-source">{{ liveGrid ? 'ROS 实时地图' : selectedMap ? '已保存地图' : '等待地图' }}</span></div>
           </section>
 
           <aside class="panel operation-panel">
@@ -436,11 +467,18 @@ onBeforeUnmount(() => {
             <template v-if="isAdmin">
               <div class="operation-section">
                 <div class="section-title"><span class="step-number">01</span><div><strong>整机控制</strong><small>启动传感器与底盘节点</small></div></div>
-                <div class="button-row"><button class="primary-button" :disabled="busy || runtime.carRunning" @click="runAction('/api/system/start')">启动整机</button><button class="secondary-button danger-text" :disabled="busy || !runtime.carRunning" @click="runAction('/api/system/stop')">关闭</button></div>
+                <div class="button-row"><button class="primary-button" :disabled="busy || runtime.carProcessRunning" @click="runAction('/api/system/start')">启动整机</button><button class="secondary-button danger-text" :disabled="busy || !runtime.carProcessRunning" @click="runAction('/api/system/stop')">关闭</button></div>
               </div>
               <div class="operation-section">
                 <div class="section-title"><span class="step-number lavender">02</span><div><strong>地图建图</strong><small>启动 SLAM Toolbox 并保存地图</small></div></div>
-                <div class="button-row"><button class="secondary-button" :disabled="busy || !runtime.carRunning || runtime.mappingRunning" @click="runAction('/api/mapping/start')">开始建图</button><button class="secondary-button" :disabled="busy || !runtime.mappingRunning" @click="runAction('/api/mapping/stop')">结束建图</button></div>
+                <div class="button-row"><button class="secondary-button" :disabled="busy || !runtime.carRunning || runtime.mappingProcessRunning" @click="runAction('/api/mapping/start')">开始建图</button><button class="secondary-button" :disabled="busy || !runtime.mappingProcessRunning" @click="runAction('/api/mapping/stop')">结束建图</button></div>
+                <div class="button-row" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px">
+                  <button class="secondary-button" style="grid-column:2" :disabled="busy || !runtime.mappingRunning" @pointerdown.prevent="holdTeleop(0.15, 0)" @pointerup="stopTeleop" @pointerleave="stopTeleop" @pointercancel="stopTeleop">↑ 前进</button>
+                  <button class="secondary-button" :disabled="busy || !runtime.mappingRunning" @pointerdown.prevent="holdTeleop(0, 0.5)" @pointerup="stopTeleop" @pointerleave="stopTeleop" @pointercancel="stopTeleop">↶ 左转</button>
+                  <button class="secondary-button" :disabled="busy || !runtime.mappingRunning" @click="stopTeleop">■ 停止</button>
+                  <button class="secondary-button" :disabled="busy || !runtime.mappingRunning" @pointerdown.prevent="holdTeleop(0, -0.5)" @pointerup="stopTeleop" @pointerleave="stopTeleop" @pointercancel="stopTeleop">↷ 右转</button>
+                  <button class="secondary-button" style="grid-column:2" :disabled="busy || !runtime.mappingRunning" @pointerdown.prevent="holdTeleop(-0.15, 0)" @pointerup="stopTeleop" @pointerleave="stopTeleop" @pointercancel="stopTeleop">↓ 后退</button>
+                </div>
                 <div class="save-map-row"><input v-model="mapName" placeholder="输入新地图名称" /><button class="small-primary" :disabled="busy || !runtime.mappingRunning" @click="saveMap">保存地图</button></div>
               </div>
             </template>
@@ -448,18 +486,20 @@ onBeforeUnmount(() => {
               <div class="section-title"><span class="step-number green-step">{{ isAdmin ? '03' : '01' }}</span><div><strong>导航地图</strong><small>选择地图并启动 Nav2</small></div></div>
               <div class="field-label">当前地图</div>
               <select v-model="selectedMapId" class="wide-select" @change="selectMap"><option value="">选择地图</option><option v-for="map in maps" :key="map.id" :value="map.id">{{ map.name }}</option></select>
-              <div class="button-row nav-mode-actions"><button class="primary-button full-button nav-start" :disabled="busy || !selectedMapId || !runtime.carRunning" @click="prepareNavigation">{{ runtime.navigationRunning ? '重新加载当前地图' : '启动导航模式' }}<span>→</span></button><button class="secondary-button" :disabled="busy || !runtime.navigationRunning" @click="runAction('/api/navigation/stop')">退出导航</button></div>
+              <div class="button-row nav-mode-actions"><button class="primary-button full-button nav-start" :disabled="busy || !selectedMapId || !runtime.ros?.carReady" @click="prepareNavigation">{{ runtime.navigationRunning ? '重新加载当前地图' : '启动导航模式' }}<span>→</span></button><button class="secondary-button" :disabled="busy || !runtime.navigationProcessRunning" @click="runAction('/api/navigation/stop')">退出导航</button></div>
+              <small>{{ runtime.ros?.carReady ? (runtime.ros?.nav2Ready ? '底盘与 Nav2 已就绪' : '等待 Nav2 就绪') : '等待底盘就绪' }}</small>
             </div>
             <div class="operation-section pose-section">
               <div class="section-title"><span class="step-number amber-step">{{ isAdmin ? '04' : '02' }}</span><div><strong>设置初始位姿</strong><small>在地图上点击机器人当前位置</small></div></div>
               <div class="yaw-row"><label>朝向角</label><div class="number-input"><input v-model.number="initialYaw" type="number" step="5" /><span>°</span></div></div>
-              <div class="button-row"><button :class="['secondary-button', { selected: mapMode === 'pose' }]" :disabled="!visibleGrid?.ready" @click="mapMode = mapMode === 'pose' ? 'view' : 'pose'">{{ mapMode === 'pose' ? '退出选点' : '地图选位置' }}</button><button class="secondary-button" :disabled="!pendingPose" @click="publishPose">发布位姿</button></div>
+              <div class="button-row"><button :class="['secondary-button', { selected: mapMode === 'pose' }]" :disabled="!visibleGrid?.ready" @click="mapMode = mapMode === 'pose' ? 'view' : 'pose'">{{ mapMode === 'pose' ? '退出选点' : '地图选位置' }}</button><button class="secondary-button" :disabled="busy || !pendingPose || !runtime.ros?.nav2Ready" @click="publishPose">发布位姿</button></div>
               <small v-if="pendingPose" class="selected-coord">已选 X {{ pendingPose.x.toFixed(2) }} · Y {{ pendingPose.y.toFixed(2) }} m</small>
+              <small>{{ runtime.ros?.poseConfirmed ? '定位已确认' : '等待定位确认' }}</small>
             </div>
             <div class="operation-section last-section">
               <div class="section-title"><span class="step-number blue-step">{{ isAdmin ? '05' : '03' }}</span><div><strong>巡检路线</strong><small>选择并执行已保存路线</small></div></div>
               <select v-model.number="selectedRouteId" class="wide-select"><option :value="null">选择路线</option><option v-for="route in routes" :key="route.id" :value="route.id">{{ route.name }} · {{ route.mapId }}</option></select>
-              <div class="button-row route-actions"><button class="primary-button" :disabled="busy || !selectedRoute || !runtime.navigationRunning || !runtime.ros?.poseReady || !poseSubmitted || selectedRoute?.mapId !== selectedMapId || ['RUNNING','SUBMITTED','CANCELING'].includes(task?.status)" @click="startRoute">开始导航</button><button class="secondary-button danger-text" :disabled="busy || !task?.id || !['RUNNING','SUBMITTED','CANCELING'].includes(task.status)" @click="cancelRoute">取消任务</button></div>
+              <div class="button-row route-actions"><button class="primary-button" :disabled="busy || !selectedRoute || !runtime.navigationRunning || !runtime.ros?.carReady || !runtime.ros?.nav2Ready || !runtime.ros?.poseConfirmed || selectedRoute?.mapId !== selectedMapId || ['RUNNING','SUBMITTED','CANCELING'].includes(task?.status)" @click="startRoute">开始导航</button><button class="secondary-button danger-text" :disabled="busy || !task?.id || !['RUNNING','SUBMITTED','CANCELING'].includes(task.status)" @click="cancelRoute">取消任务</button></div>
               <p v-if="selectedRoute && selectedRoute.mapId !== selectedMapId" class="inline-tip">该路线使用地图 {{ selectedRoute.mapId }}，请切换到对应地图。</p>
             </div>
           </aside>

@@ -9,9 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from nav2_msgs.action import NavigateThroughPoses
-from nav_msgs.msg import OccupancyGrid
+from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
@@ -40,6 +40,9 @@ class RobotGateway(Node):
         self.map_message = None
         self.map_version = 0
         self.pose = None
+        self.initial_pose_sent_at = 0
+        self.last_cloud_received_at = 0
+        self.last_odom_received_at = 0
         self.cloud = {'ready': False, 'status': 'waiting_cloud', 'frame': 'map',
                       'sourceFrame': '', 'pointCount': 0, 'points': [], 'receivedAt': 0}
         self.navigation = None
@@ -48,11 +51,15 @@ class RobotGateway(Node):
         self.tf_listener = TransformListener(self.tf, self)
         map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.map_sub = self.create_subscription(OccupancyGrid, '/map', self.on_map, map_qos)
-        self.slam_pose_sub = self.create_subscription(PoseWithCovarianceStamped, '/pose', self.on_pose, 10)
-        self.pose_sub = self.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self.on_pose, 10)
+        self.slam_pose_sub = self.create_subscription(
+            PoseWithCovarianceStamped, '/pose', lambda msg: self.on_pose(msg, '/pose'), 10)
+        self.pose_sub = self.create_subscription(
+            PoseWithCovarianceStamped, '/amcl_pose', lambda msg: self.on_pose(msg, '/amcl_pose'), 10)
+        self.odom_sub = self.create_subscription(Odometry, '/wheel/odom', self.on_odom, 10)
         self.cloud_sub = self.create_subscription(
             PointCloud2, '/cx/lslidar_point_cloud', self.on_cloud, qos_profile_sensor_data)
         self.initial_pose_pub = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
+        self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.navigate = ActionClient(self, NavigateThroughPoses, '/navigate_through_poses')
 
     def on_map(self, message):
@@ -60,14 +67,21 @@ class RobotGateway(Node):
             self.map_message = message
             self.map_version += 1
 
-    def on_pose(self, message):
+    def on_pose(self, message, source):
         p = message.pose.pose
         q = p.orientation
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         with self.lock:
-            self.pose = {'x': p.position.x, 'y': p.position.y, 'yaw': yaw}
+            self.pose = {'x': p.position.x, 'y': p.position.y, 'yaw': yaw,
+                         'source': source, 'receivedAt': time.time()}
+
+    def on_odom(self, message):
+        with self.lock:
+            self.last_odom_received_at = time.time()
 
     def on_cloud(self, message):
+        with self.lock:
+            self.last_cloud_received_at = time.time()
         source_frame = message.header.frame_id
         stamp = Time.from_msg(message.header.stamp)
         try:
@@ -89,24 +103,45 @@ class RobotGateway(Node):
                    & (ranges >= 0.53) & (ranges <= 16.0))
         points = transform_points(points[visible], map_tf)
         points = points[::max(1, math.ceil(len(points) / 1200))]
+        with self.lock:
+            map_message = self.map_message
         cloud = {
             'ready': True, 'status': 'matched', 'frame': 'map', 'sourceFrame': source_frame,
             'pointCount': len(points), 'points': np.round(points[:, :2], 3).tolist(),
+            'matchScore': self.map_match_score(points[:, :2], map_message),
             'receivedAt': time.time(),
         }
         with self.lock:
             self.cloud = cloud
 
     def state(self):
+        now = time.time()
         with self.lock:
             message = self.map_message
+            pose = self.pose
+            nodes = set(self.get_node_names_and_namespaces())
+            car_nodes = {('robot_state_publisher', '/'), ('lslidar_driver_node', '/cx'),
+                         ('lidar_self_filter', '/cx'), ('cloud_to_scan', '/'),
+                         ('yesense_pub', '/'), ('camera', '/camera'),
+                         ('yhs_can_control_node', '/'), ('ekf_filter_node', '/'),
+                         ('cmd_vel_converter', '/')}
+            pose_ready = pose is not None and now - pose['receivedAt'] < 2.5
+            pose_confirmed = (pose_ready and pose['source'] == '/amcl_pose'
+                              and pose['receivedAt'] >= self.initial_pose_sent_at > 0)
+            slam_ready = (('slam_toolbox', '/') in nodes and message is not None
+                          and pose_ready and pose['source'] == '/pose')
+            car_ready = (car_nodes <= nodes and now - self.last_odom_received_at < 2.5
+                         and now - self.last_cloud_received_at < 2.5)
             result = {
                 'rosOnline': True,
+                'carReady': car_ready,
+                'slamReady': slam_ready,
                 'mapReady': message is not None,
                 'mapVersion': self.map_version,
-                'poseReady': self.pose is not None,
+                'poseReady': pose_ready,
+                'poseConfirmed': pose_confirmed,
                 'nav2Ready': self.navigate.server_is_ready(),
-                'pose': self.pose,
+                'pose': pose,
                 'navigation': self.navigation,
             }
             if message:
@@ -117,7 +152,8 @@ class RobotGateway(Node):
                     'origin': {
                         'x': message.info.origin.position.x,
                         'y': message.info.origin.position.y,
-                        'yaw': 0.0,
+                        'yaw': math.atan2(2 * message.info.origin.orientation.w * message.info.origin.orientation.z,
+                                         1 - 2 * message.info.origin.orientation.z ** 2),
                     },
                 }
             return result
@@ -146,9 +182,26 @@ class RobotGateway(Node):
         with self.lock:
             return dict(self.cloud)
 
+    def map_match_score(self, points, message):
+        if message is None or not len(points):
+            return None
+        info = message.info
+        origin = info.origin
+        q = origin.orientation
+        yaw = math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
+        dx, dy = points[:, 0] - origin.position.x, points[:, 1] - origin.position.y
+        col = np.floor((math.cos(yaw) * dx + math.sin(yaw) * dy) / info.resolution).astype(int)
+        row = np.floor((-math.sin(yaw) * dx + math.cos(yaw) * dy) / info.resolution).astype(int)
+        grid = np.asarray(message.data).reshape(info.height, info.width)
+        matches = np.zeros(len(points), dtype=bool)
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                r, c = row + dr, col + dc
+                inside = (r >= 0) & (r < info.height) & (c >= 0) & (c < info.width)
+                matches[inside] |= grid[r[inside], c[inside]] >= 50
+        return float(matches.mean())
+
     def set_initial_pose(self, data):
-        with self.lock:
-            self.pose = None
         message = PoseWithCovarianceStamped()
         message.header.frame_id = 'map'
         message.header.stamp = self.get_clock().now().to_msg()
@@ -161,12 +214,38 @@ class RobotGateway(Node):
         message.pose.covariance[7] = 0.25
         message.pose.covariance[35] = 0.0685
         self.initial_pose_pub.publish(message)
+        with self.lock:
+            self.initial_pose_sent_at = time.time()
+
+    def reset_pose_confirmation(self):
+        with self.lock:
+            self.initial_pose_sent_at = 0
+            self.pose = None
+
+    def command_velocity(self, data):
+        message = Twist()
+        message.linear.x = float(data.get('linearX', 0))
+        message.angular.z = float(data.get('angularZ', 0))
+        self.cmd_vel_pub.publish(message)
+
+    def stop_motion(self):
+        self.cmd_vel_pub.publish(Twist())
+        acknowledged = self.cmd_vel_pub.wait_for_all_acked(Duration(seconds=1))
+        with self.lock:
+            self.navigation = None
+            self.goal_handle = None
+        return acknowledged
 
     def start_navigation(self, data):
-        if not self.navigate.server_is_ready():
+        state = self.state()
+        if not state['nav2Ready']:
             raise ValueError('Nav2 导航服务尚未就绪')
+        if not state['carReady']:
+            raise ValueError('整机驱动尚未就绪')
+        if not state['poseConfirmed']:
+            raise ValueError('等待初始位姿完成定位确认')
         with self.lock:
-            if self.navigation and self.navigation['status'] in ('RUNNING', 'CANCELING'):
+            if self.navigation and self.navigation['status'] in ('SUBMITTED', 'RUNNING', 'CANCELING'):
                 raise ValueError('当前已有导航任务')
             task_id = uuid.uuid4().hex
             self.navigation = {'id': task_id, 'status': 'SUBMITTED', 'distanceRemaining': None,
@@ -190,6 +269,10 @@ class RobotGateway(Node):
     def on_goal_response(self, task_id, future):
         handle = future.result()
         with self.lock:
+            if not self.navigation or self.navigation['id'] != task_id:
+                if handle.accepted:
+                    handle.cancel_goal_async()
+                return
             if not handle.accepted:
                 self.navigation = {'id': task_id, 'status': 'FAILED', 'message': 'Nav2 拒绝了导航目标'}
                 return
@@ -272,6 +355,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if self.path == '/internal/initialpose':
                 self.node.set_initial_pose(data)
                 self.send_json({'ok': True})
+            elif self.path == '/internal/robot/reset-localization':
+                self.node.reset_pose_confirmation()
+                self.send_json({'ok': True})
+            elif self.path == '/internal/robot/cmd_vel':
+                self.node.command_velocity(data)
+                self.send_json({'ok': True})
+            elif self.path == '/internal/robot/stop':
+                acknowledged = self.node.stop_motion()
+                self.send_json({'ok': acknowledged}, 200 if acknowledged else 503)
             elif self.path == '/internal/navigation/start':
                 self.send_json(self.node.start_navigation(data), 202)
             elif self.path.endswith('/cancel'):

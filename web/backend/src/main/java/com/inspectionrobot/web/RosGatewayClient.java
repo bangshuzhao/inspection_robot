@@ -21,7 +21,8 @@ public class RosGatewayClient {
         try {
             return client.get().uri("/internal/state").retrieve().body(Map.class);
         } catch (RestClientException exception) {
-            return Map.of("rosOnline", false, "mapReady", false, "poseReady", false, "nav2Ready", false);
+            return Map.of("rosOnline", false, "carReady", false, "nav2Ready", false,
+                "slamReady", false, "poseReady", false, "poseConfirmed", false);
         }
     }
 
@@ -52,5 +53,20 @@ public class RosGatewayClient {
     public void initialPose(Object body) {
         client.post().uri("/internal/initialpose").contentType(MediaType.APPLICATION_JSON)
             .body(body).retrieve().toBodilessEntity();
+    }
+
+    public void cmdVel(Object body) {
+        client.post().uri("/internal/robot/cmd_vel").contentType(MediaType.APPLICATION_JSON)
+            .body(body).retrieve().toBodilessEntity();
+    }
+
+    public void stopRobot() {
+        client.post().uri("/internal/robot/stop").contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of()).retrieve().toBodilessEntity();
+    }
+
+    public void resetLocalization() {
+        client.post().uri("/internal/robot/reset-localization").contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of()).retrieve().toBodilessEntity();
     }
 }

@@ -1,23 +1,17 @@
 # 巡检机器人 Web 系统
 
-本机网页控制台用于启动机器人、建图、保存地图、编辑巡检路线和运行 Nav2 导航。项目沿用工作区已有的 ROS 2 launch 与驱动；ROS 网关只接收地图和定位，并调用 Nav2 Action。
+本机网页控制台用于启动机器人、建图、保存地图、编辑巡检路线和运行 Nav2 导航。项目沿用工作区已有的 ROS 2 launch 与驱动；ROS 网关桥接地图、定位、实时点云与速度指令，并调用 Nav2 Action。
 
 ## 启动环境
 
-需要 Ubuntu 22.04、ROS 2 Humble、JDK 25、Maven、Node.js 22.12 或更新版本和 Redis。缺少 JDK、Maven 或 Redis 时运行 `sudo apt update && sudo apt install openjdk-25-jdk maven redis-server`。`start.sh` 会启动本机 Redis、构建 Vue 页面和 Spring Boot 服务。
+需要 Ubuntu 22.04、ROS 2 Humble、JDK 25、Maven、Node.js 22.12 或更新版本和 Redis。`start.sh` 会启动本机 Redis，安装锁定的前端依赖，并构建 Vue 页面与 Spring Boot 服务。
 
 ```bash
 cd /home/ubuntu/share/yuhesen/inspection_robot/web
-./start.sh
+ADMIN_PASSWORD='设置你的管理员密码' ./start.sh
 ```
 
-浏览器打开 `http://localhost:8080`。局域网内其他电脑可使用运行 ROS 的电脑 IP 访问 `http://电脑IP:8080`。
-
-初始管理员账号为 `admin`，默认密码为 `admin123`。启动前可设置自己的密码：
-
-```bash
-ADMIN_PASSWORD='your-password' ./start.sh
-```
+在启动 ROS 的本机浏览器打开 `http://127.0.0.1:8080`。Web 服务只监听本机地址。
 
 如果 ROS 工作区放在其他位置：
 
@@ -27,8 +21,8 @@ ROBOT_WORKSPACE=/绝对路径/inspection_robot ./start.sh
 
 ## 日常操作
 
-1. 管理员登录，在“运行工作台”点击“启动整机”。
-2. 点击“开始建图”，小车运行后在地图区域确认 SLAM 地图。
+1. 管理员登录，在“运行工作台”点击“启动整机”，等待页面显示底盘与传感器就绪。
+2. 点击“开始建图”，用方向按钮遥控小车移动，在地图区域观察 SLAM 地图和实时点云。
 3. 输入地图名称并点击“保存地图”，YAML 和 PGM 会写入工作区的 `maps/`。
 4. 选择保存的地图，点击“启动导航模式”。系统会结束 SLAM，再启动 Nav2 并加载该地图。
 5. 在地图上选择初始位置，填写朝向角，点击“发布位姿”。
@@ -45,9 +39,10 @@ ROBOT_WORKSPACE=/绝对路径/inspection_robot ./start.sh
 - `data/inspection_robot.db`：SQLite 用户、路线和导航记录。
 - `data/logs/`：ROS launch 与网关输出。
 - Redis：保存 Spring Session 登录会话和短期运行状态。
+- 初次启动时设置 `ADMIN_PASSWORD` 创建管理员；已有自定义密码不会被覆盖；若账号仍使用旧初始密码，首次升级时需设置 `ADMIN_PASSWORD` 替换。
 - 地图：保存在 ROS 工作区的 `maps/`。
 
-首次创建的 SQLite 管理员密码以该次 `ADMIN_PASSWORD` 为准；后续修改环境变量不会覆盖已创建的管理员账号。Redis 仅在本机监听，不向局域网开放。
+首次创建的 SQLite 管理员密码以该次 `ADMIN_PASSWORD` 为准；后续修改环境变量不会覆盖已创建的管理员账号。Redis 和 Web 服务仅监听本机。
 
 ## 开发文档
 
@@ -55,3 +50,4 @@ ROBOT_WORKSPACE=/绝对路径/inspection_robot ./start.sh
 - [需求文档](docs/02-requirements.md)
 - [概要设计文档](docs/03-overview-design.md)
 - [详细设计文档](docs/04-detail-design.md)
+- [v1.1.0 更新说明](docs/05-v1.1-update.md)

@@ -1,8 +1,10 @@
 package com.inspectionrobot.web;
 
 import tools.jackson.databind.json.JsonMapper;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.http.HttpStatus;
 
 import java.io.File;
@@ -49,9 +52,14 @@ public class RobotController {
     @GetMapping("/runtime")
     Map<String, Object> runtime() {
         Map<String, Object> state = new HashMap<>(processes.state());
-        state.put("ros", gateway.state());
         redis.opsForValue().set("robot:runtime", json.writeValueAsString(state), Duration.ofSeconds(5));
         return state;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    void failUnrestorableNavigationTasks() {
+        db.update("UPDATE navigation_task SET status='FAILED',ended_at=CURRENT_TIMESTAMP,"
+            + "result_message='后端重启，任务状态无法恢复' WHERE status IN ('SUBMITTED','RUNNING','CANCELING')");
     }
 
     @GetMapping("/robot/map")
@@ -69,23 +77,25 @@ public class RobotController {
     Map<String, Object> startCar(Authentication user) {
         processes.startCar();
         log(user.getName(), "START_SYSTEM", "system", null);
-        return processes.state();
+        return Map.of("ok", true);
     }
 
     @PostMapping("/system/stop")
     @PreAuthorize("hasRole('ADMIN')")
     Map<String, Object> stopCar(Authentication user) {
         processes.stopCar();
+        finishActiveTasks("整机已停止");
         log(user.getName(), "STOP_SYSTEM", "system", null);
-        return processes.state();
+        return Map.of("ok", true);
     }
 
     @PostMapping("/mapping/start")
     @PreAuthorize("hasRole('ADMIN')")
     Map<String, Object> startMapping(Authentication user) {
         processes.startMapping();
+        finishActiveTasks("已切换到建图模式");
         log(user.getName(), "START_MAPPING", "system", null);
-        return processes.state();
+        return Map.of("ok", true);
     }
 
     @PostMapping("/mapping/stop")
@@ -93,7 +103,7 @@ public class RobotController {
     Map<String, Object> stopMapping(Authentication user) {
         processes.stopMapping();
         log(user.getName(), "STOP_MAPPING", "system", null);
-        return processes.state();
+        return Map.of("ok", true);
     }
 
     @GetMapping("/maps")
@@ -121,29 +131,58 @@ public class RobotController {
     @PostMapping("/navigation/stop")
     Map<String, Object> stopNavigation(Authentication user) {
         processes.stopNavigation();
+        finishActiveTasks("导航模式已停止");
         log(user.getName(), "STOP_NAVIGATION_MODE", "system", null);
-        return processes.state();
+        return Map.of("ok", true);
     }
 
     @PostMapping("/navigation/prepare")
     Map<String, Object> prepareNavigation(@RequestBody Map<String, String> body, Authentication user) {
         String mapId = body.get("mapId");
         processes.startNavigation(mapId);
+        finishActiveTasks("已重新加载导航地图");
         log(user.getName(), "START_NAVIGATION_MODE", "map", mapId);
-        return processes.state();
+        return Map.of("ok", true);
     }
 
     @PostMapping("/robot/initialpose")
     Map<String, Boolean> initialPose(@RequestBody Map<String, Object> body) {
+        if (!Boolean.TRUE.equals(processes.state().get("nav2Ready"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Nav2 尚未就绪");
+        }
         gateway.initialPose(body);
         return Map.of("ok", true);
     }
 
+    @PostMapping("/robot/cmd_vel")
+    @PreAuthorize("hasRole('ADMIN')")
+    Map<String, Boolean> cmdVel(@RequestBody Map<String, Object> body) {
+        boolean moving = ((Number) body.getOrDefault("linearX", 0)).doubleValue() != 0
+            || ((Number) body.getOrDefault("angularZ", 0)).doubleValue() != 0;
+        if (moving && !Boolean.TRUE.equals(processes.state().get("mappingRunning"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "网页遥控仅在建图模式启用");
+        }
+        gateway.cmdVel(body);
+        return Map.of("ok", true);
+    }
+
     @PostMapping("/navigation/start")
-    Map<String, Object> startNavigation(@RequestBody Map<String, Long> body, Authentication user) {
+    synchronized Map<String, Object> startNavigation(@RequestBody Map<String, Long> body, Authentication user) {
+        Map<String, Object> state = processes.state();
+        if (!Boolean.TRUE.equals(state.get("carReady")) || !Boolean.TRUE.equals(state.get("nav2Ready"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "底盘或 Nav2 尚未就绪");
+        }
+        if (!Boolean.TRUE.equals(state.get("poseReady")) || !Boolean.TRUE.equals(state.get("poseConfirmed"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先设置并确认当前定位");
+        }
+        Integer activeTasks = db.queryForObject("SELECT COUNT(*) FROM navigation_task "
+            + "WHERE status IN ('SUBMITTED','RUNNING','CANCELING')", Integer.class);
+        if (activeTasks != null && activeTasks > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "当前已有导航任务");
+        }
         Map<String, Object> route = routes.get(body.get("routeId"));
         String mapId = route.get("mapId").toString();
-        String runningMap = processes.state().get("activeMap").toString();
+        String runningMap = state.get("activeMap").toString();
         if (!mapId.equals(runningMap)) throw new ResponseStatusException(HttpStatus.CONFLICT, "请先启动路线对应的地图");
         Map<String, Object> result = gateway.startNavigation(Map.of("points", route.get("points")));
         String gatewayId = result.get("id").toString();
@@ -172,7 +211,19 @@ public class RobotController {
     @GetMapping("/navigation/{id}")
     Map<String, Object> navigation(@PathVariable long id) {
         Map<String, Object> task = task(id);
-        Map<String, Object> current = gateway.navigation(task.get("gateway_id").toString());
+        String savedStatus = task.get("status").toString();
+        if (List.of("SUCCEEDED", "FAILED", "CANCELED").contains(savedStatus)) {
+            return Map.of("taskId", id, "status", savedStatus);
+        }
+        Map<String, Object> current;
+        try {
+            current = gateway.navigation(task.get("gateway_id").toString());
+        } catch (HttpClientErrorException.NotFound exception) {
+            String message = "ROS 网关重启，任务状态无法恢复";
+            db.update("UPDATE navigation_task SET status='FAILED',ended_at=CURRENT_TIMESTAMP,result_message=? WHERE id=?",
+                message, id);
+            return Map.of("taskId", id, "status", "FAILED", "message", message);
+        }
         String status = current.get("status").toString();
         if (List.of("SUCCEEDED", "FAILED", "CANCELED").contains(status)) {
             db.update("UPDATE navigation_task SET status=?,ended_at=CURRENT_TIMESTAMP,result_message=? WHERE id=?",
@@ -182,6 +233,11 @@ public class RobotController {
         }
         current.put("taskId", id);
         return current;
+    }
+
+    private void finishActiveTasks(String message) {
+        db.update("UPDATE navigation_task SET status='CANCELED',ended_at=CURRENT_TIMESTAMP,result_message=? "
+            + "WHERE status IN ('SUBMITTED','RUNNING','CANCELING')", message);
     }
 
     private Map<String, Object> task(long id) {

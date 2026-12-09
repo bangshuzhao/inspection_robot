@@ -17,11 +17,11 @@ spring:
       port: ${REDIS_PORT:6379}
 
 server:
-  address: 0.0.0.0
+  address: 127.0.0.1
   port: 8080
 
 robot:
   workspace: ${ROBOT_WORKSPACE:/home/ubuntu/share/yuhesen/inspection_robot}
   data-dir: ${ROBOT_DATA_DIR:./data}
   gateway-url: http://127.0.0.1:8765
-  admin-password: ${ADMIN_PASSWORD:admin123}
+  admin-password: ${ADMIN_PASSWORD:}

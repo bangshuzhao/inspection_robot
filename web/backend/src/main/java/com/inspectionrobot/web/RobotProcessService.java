@@ -10,7 +10,14 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.UUID;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -19,7 +26,10 @@ public class RobotProcessService {
     private final Path workspace;
     private final Path webDirectory;
     private final Path dataDirectory;
+    private final Path processGroupsFile;
+    private final Map<Long, String> processGroups = new HashMap<>();
     private final MapService maps;
+    private final RosGatewayClient rosGateway;
     private Process gateway;
     private Process car;
     private Process mapping;
@@ -28,50 +38,63 @@ public class RobotProcessService {
 
     public RobotProcessService(@Value("${robot.workspace}") String workspace,
                                @Value("${robot.data-dir}") String dataDirectory,
-                               MapService maps) {
+                               MapService maps, RosGatewayClient gateway) {
         this.workspace = Path.of(workspace);
         this.webDirectory = Path.of(System.getProperty("user.dir"));
         this.dataDirectory = Path.of(dataDirectory).toAbsolutePath();
+        this.processGroupsFile = this.dataDirectory.resolve("ros-process-groups");
         this.maps = maps;
+        this.rosGateway = gateway;
     }
 
     @EventListener(ApplicationReadyEvent.class)
-    public void startGateway() {
+    public synchronized void startGateway() {
+        cleanupOrphanGroups();
         gateway = start("ros-gateway", "source /opt/ros/humble/setup.bash && source "
             + quote(workspace.resolve("install/local_setup.bash").toString())
             + " && exec python3 " + quote(webDirectory.resolve("ros/gateway.py").toString()));
     }
 
     public synchronized void startCar() {
-        if (alive(car)) return;
+        if (alive(car) && Boolean.TRUE.equals(rosGateway.state().get("carReady"))) return;
+        stop(car);
         car = launch("car", "robot_bringup start_car.launch.py visualize:=false rviz:=false");
     }
 
     public synchronized void stopCar() {
-        stop(navigation);
+        RuntimeException failure = null;
+        try {
+            stopProcessesAndMotion(navigation, mapping);
+        } catch (RuntimeException exception) {
+            failure = exception;
+        }
+        try {
+            stop(car);
+        } catch (RuntimeException exception) {
+            if (failure == null) failure = exception;
+        }
+        if (failure != null) throw failure;
         navigation = null;
-        stop(mapping);
         mapping = null;
-        stop(car);
         car = null;
         activeMap = null;
     }
 
     public synchronized void startMapping() {
         requireCar();
-        stop(navigation);
+        stopProcessesAndMotion(navigation, mapping);
         navigation = null;
         mapping = launch("mapping", "robot_bringup mapping.launch.py");
         activeMap = null;
     }
 
     public synchronized void stopMapping() {
-        stop(mapping);
+        stopProcessesAndMotion(mapping);
         mapping = null;
     }
 
     public synchronized void stopNavigation() {
-        stop(navigation);
+        stopProcessesAndMotion(navigation);
         navigation = null;
         activeMap = null;
     }
@@ -79,17 +102,36 @@ public class RobotProcessService {
     public synchronized void startNavigation(String mapId) {
         requireCar();
         Path yaml = maps.yamlPath(mapId);
-        stop(mapping);
+        stopProcessesAndMotion(mapping, navigation);
+        rosGateway.resetLocalization();
         mapping = null;
-        stop(navigation);
         navigation = launch("navigation", "robot_bringup navigation.launch.py map:=" + quote(yaml.toString()));
         activeMap = mapId;
     }
 
     public synchronized Map<String, Object> state() {
-        String mode = alive(mapping) ? "MAPPING" : alive(navigation) ? "NAVIGATION" : alive(car) ? "READY" : "STOPPED";
-        return Map.of("mode", mode, "carRunning", alive(car), "mappingRunning", alive(mapping),
-            "navigationRunning", alive(navigation), "activeMap", activeMap == null ? "" : activeMap);
+        Map<String, Object> ros = rosGateway.state();
+        boolean carReady = alive(car) && Boolean.TRUE.equals(ros.get("carReady"));
+        boolean mappingRunning = alive(mapping) && carReady && Boolean.TRUE.equals(ros.get("slamReady"));
+        boolean nav2Ready = alive(navigation) && carReady && Boolean.TRUE.equals(ros.get("nav2Ready"));
+        String mode = alive(mapping) ? mappingRunning ? "MAPPING" : "STARTING"
+            : alive(navigation) ? nav2Ready ? "NAVIGATION" : "STARTING"
+            : alive(car) ? carReady ? "READY" : "STARTING" : "STOPPED";
+        Map<String, Object> state = new HashMap<>();
+        state.put("mode", mode);
+        state.put("carRunning", carReady);
+        state.put("carProcessRunning", alive(car));
+        state.put("mappingRunning", mappingRunning);
+        state.put("mappingProcessRunning", alive(mapping));
+        state.put("navigationRunning", nav2Ready);
+        state.put("navigationProcessRunning", alive(navigation));
+        state.put("activeMap", activeMap == null ? "" : activeMap);
+        state.put("carReady", carReady);
+        state.put("nav2Ready", nav2Ready);
+        state.put("poseReady", ros.get("poseReady"));
+        state.put("poseConfirmed", ros.get("poseConfirmed"));
+        state.put("ros", ros);
+        return state;
     }
 
     public synchronized void saveMap(String name) {
@@ -100,10 +142,12 @@ public class RobotProcessService {
             + quote(prefix.toString()) + " --fmt pgm");
         try {
             if (!saver.waitFor(90, TimeUnit.SECONDS)) {
-                saver.destroyForcibly();
+                stop(saver);
                 throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "地图保存超时");
             }
-            if (saver.exitValue() != 0) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "地图保存失败，请查看 map-saver.log");
+            int exitCode = saver.exitValue();
+            stop(saver);
+            if (exitCode != 0) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "地图保存失败，请查看 map-saver.log");
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(exception);
@@ -120,42 +164,161 @@ public class RobotProcessService {
             + " && exec " + command);
     }
 
-    private Process start(String name, String command) {
+    private synchronized Process start(String name, String command) {
         try {
             Path logs = dataDirectory.resolve("logs");
             Files.createDirectories(logs);
-            File output = logs.resolve(name + ".log").toFile();
-            return new ProcessBuilder("bash", "-lc", command)
+            String marker = UUID.randomUUID().toString();
+            ProcessBuilder builder = new ProcessBuilder("setsid", "bash", "-lc", command)
                 .directory(workspace.toFile())
                 .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.appendTo(output))
-                .start();
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(logs.resolve(name + ".log").toFile()));
+            builder.environment().put("INSPECTION_ROBOT_GROUP", marker);
+            Process process = builder.start();
+            processGroups.put(process.pid(), marker);
+            saveProcessGroups();
+            return process;
         } catch (java.io.IOException exception) {
             throw new IllegalStateException(exception);
         }
     }
 
     private void requireCar() {
-        if (!alive(car)) throw new ResponseStatusException(HttpStatus.CONFLICT, "请先启动整机");
+        if (!alive(car) || !Boolean.TRUE.equals(rosGateway.state().get("carReady"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先启动并等待整机就绪");
+        }
     }
 
     private boolean alive(Process process) {
         return process != null && process.isAlive();
     }
 
-    private void stop(Process process) {
-        if (!alive(process)) return;
-        process.descendants().forEach(ProcessHandle::destroy);
-        process.destroy();
+    private void stopProcessesAndMotion(Process... processes) {
+        RuntimeException failure = null;
+        for (Process process : processes) {
+            try {
+                stop(process);
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+            }
+        }
         try {
-            if (!process.waitFor(8, TimeUnit.SECONDS)) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly();
+            rosGateway.stopRobot();
+        } catch (RuntimeException exception) {
+            if (failure == null) failure = exception;
+        }
+        if (failure != null) throw failure;
+    }
+
+    private void stop(Process process) {
+        if (process == null || !processGroups.containsKey(process.pid())) return;
+        List<ProcessHandle> tree = new ArrayList<>(process.descendants().toList());
+        try {
+            signalGroup(process.pid(), "TERM");
+            if (!waitForTree(process, tree, 8)) {
+                signalGroup(process.pid(), "KILL");
+                if (!waitForTree(process, tree, 2)) {
+                    throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "ROS launch 子进程未退出");
+                }
             }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            tree.forEach(ProcessHandle::destroyForcibly);
             process.destroyForcibly();
+            throw new IllegalStateException(exception);
+        } catch (java.io.IOException exception) {
+            tree.forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            throw new IllegalStateException(exception);
+        }
+        processGroups.remove(process.pid());
+        saveProcessGroups();
+    }
+
+    private void signalGroup(long pid, String signal) throws java.io.IOException, InterruptedException {
+        new ProcessBuilder("/bin/kill", "-" + signal, "--", "-" + pid).start().waitFor();
+    }
+
+    private boolean waitForTree(Process process, List<ProcessHandle> tree, int seconds)
+        throws java.io.IOException, InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        while (process.isAlive() || tree.stream().anyMatch(ProcessHandle::isAlive) || groupAlive(process.pid())) {
+            if (System.nanoTime() >= deadline) return false;
+            Thread.sleep(50);
+        }
+        return true;
+    }
+
+    private boolean groupAlive(long pid) throws java.io.IOException, InterruptedException {
+        return new ProcessBuilder("/bin/kill", "-0", "--", "-" + pid).start().waitFor() == 0;
+    }
+
+    private boolean waitForGroup(long pid, int seconds) throws java.io.IOException, InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        while (groupAlive(pid)) {
+            if (System.nanoTime() >= deadline) return false;
+            Thread.sleep(50);
+        }
+        return true;
+    }
+
+    private void cleanupOrphanGroups() {
+        if (!Files.exists(processGroupsFile)) return;
+        try {
+            for (String line : Files.readAllLines(processGroupsFile)) {
+                String[] entry = line.split("\t", 2);
+                if (entry.length != 2) continue;
+                long pid = Long.parseLong(entry[0]);
+                if (!ownsProcessGroup(pid, entry[1])) continue;
+                signalGroup(pid, "TERM");
+                if (!waitForGroup(pid, 8)) {
+                    signalGroup(pid, "KILL");
+                    if (!waitForGroup(pid, 2)) throw new IllegalStateException("ROS launch 子进程未退出");
+                }
+            }
+            Files.deleteIfExists(processGroupsFile);
+        } catch (java.io.IOException exception) {
+            throw new IllegalStateException(exception);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private boolean ownsProcessGroup(long pgid, String marker) throws java.io.IOException {
+        String expected = "INSPECTION_ROBOT_GROUP=" + marker;
+        try (var processes = Files.newDirectoryStream(Path.of("/proc"))) {
+            for (Path process : processes) {
+                try {
+                    String stat = Files.readString(process.resolve("stat"));
+                    String[] fields = stat.substring(stat.lastIndexOf(')') + 2).split(" ");
+                    if (Long.parseLong(fields[2]) != pgid) continue;
+                    String environment = new String(Files.readAllBytes(process.resolve("environ")),
+                        StandardCharsets.ISO_8859_1);
+                    if (Arrays.asList(environment.split("\u0000")).contains(expected)) return true;
+                } catch (java.io.IOException | NumberFormatException exception) {
+                    // Processes can exit while /proc is being inspected.
+                }
+            }
+        }
+        return false;
+    }
+
+    private synchronized void saveProcessGroups() {
+        try {
+            if (processGroups.isEmpty()) {
+                Files.deleteIfExists(processGroupsFile);
+                return;
+            }
+            Path temporary = processGroupsFile.resolveSibling(processGroupsFile.getFileName() + ".tmp");
+            String records = processGroups.entrySet().stream()
+                .map(entry -> entry.getKey() + "\t" + entry.getValue())
+                .collect(java.util.stream.Collectors.joining("\n"));
+            Files.writeString(temporary, records, StandardCharsets.UTF_8);
+            Files.move(temporary, processGroupsFile, StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.io.IOException exception) {
+            throw new IllegalStateException(exception);
         }
     }
 
@@ -165,7 +328,10 @@ public class RobotProcessService {
 
     @PreDestroy
     public void close() {
-        stopCar();
-        stop(gateway);
+        try {
+            stopCar();
+        } finally {
+            stop(gateway);
+        }
     }
 }
