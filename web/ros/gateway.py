@@ -414,7 +414,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            data = self.read_json()
+            data = self.read_json() if self.path in (
+                '/internal/initialpose', '/internal/robot/cmd_vel', '/internal/navigation/start'
+            ) else {}
             if self.path == '/internal/initialpose':
                 self.node.set_initial_pose(data)
                 self.send_json({'ok': True})
