@@ -15,15 +15,15 @@ ADMIN_PASSWORD='设置你的管理员密码' ./start.sh
 
 在启动 ROS 的本机浏览器打开 `http://127.0.0.1:8080`。Web 服务只监听本机地址。
 
-FW-mid 底盘还要求 `can0` 已启用并收到车架数据。若 `ip link show can0` 显示 DOWN，按厂商 FW-mid ROS 2 手册配置 500000 bit/s：
+FW-mid 底盘使用 `can0`，波特率为 500000 bit/s。小车停稳、急停可用时，点击「启动整机」：Web 仅在接口未启用、波特率不对或总线停用时重新配置，然后用 `candump` 最多监听 3 秒。没有收到帧就提示检查底盘供电和 CAN 线，不启动 ROS 整机。收到帧后仍需等车轮里程计和传感器就绪，才能开始建图。系统运行期间不会自动重置 CAN。
 
-```bash
-sudo ip link set can0 type can bitrate 500000
-sudo ip link set can0 up
-candump can0
+机器人主机需要 `can-utils`（`sudo apt install can-utils`）。若 Web 的 Linux 运行账号还没有 CAN 配置权限，用 `sudo visudo -f /etc/sudoers.d/inspection-robot-can` 增加这条规则（运行账号不是 `ubuntu` 时替换用户名）：
+
+```sudoers
+ubuntu ALL=(root) NOPASSWD: /usr/sbin/ip link set can0 down, /usr/sbin/ip link set can0 up type can bitrate 500000
 ```
 
-`candump` 能看到持续的 CAN 帧后，回到网页刷新状态；整机就绪后才可开始建图或遥控。
+Web 以普通用户运行，不读取或保存 Linux 密码。可用 `ip -details -statistics link show can0` 查看接口，用 `timeout 5s candump can0` 手动查看总线。
 
 如果 ROS 工作区放在其他位置：
 

@@ -269,7 +269,7 @@ function showError(cause) {
 }
 
 const transitions = {
-  '/api/system/start': ['正在启动整机', state => state.carProcessRunning],
+  '/api/system/start': ['正在检查 CAN 并启动整机', state => state.carProcessRunning],
   '/api/system/stop': ['正在关闭整机', state => !state.carProcessRunning && !state.mappingProcessRunning && !state.navigationProcessRunning],
   '/api/mapping/start': ['正在启动建图', state => state.mappingProcessRunning && !state.navigationProcessRunning],
   '/api/mapping/stop': ['正在结束建图', state => !state.mappingProcessRunning],

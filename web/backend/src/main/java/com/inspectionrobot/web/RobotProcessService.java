@@ -7,8 +7,11 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -23,6 +26,9 @@ import java.util.concurrent.TimeUnit;
 
 @Service
 public class RobotProcessService {
+    private static final String IP = "/usr/sbin/ip";
+    private static final String CAN_DEVICE = "can0";
+    private static final int CAN_BITRATE = 500_000;
     private final Path workspace;
     private final Path webDirectory;
     private final Path dataDirectory;
@@ -30,6 +36,7 @@ public class RobotProcessService {
     private final Map<Long, String> processGroups = new HashMap<>();
     private final MapService maps;
     private final RosGatewayClient rosGateway;
+    private final JsonMapper json;
     private Process gateway;
     private Process car;
     private Process mapping;
@@ -38,13 +45,14 @@ public class RobotProcessService {
 
     public RobotProcessService(@Value("${robot.workspace}") String workspace,
                                @Value("${robot.data-dir}") String dataDirectory,
-                               MapService maps, RosGatewayClient gateway) {
+                               MapService maps, RosGatewayClient gateway, JsonMapper json) {
         this.workspace = Path.of(workspace);
         this.webDirectory = Path.of(System.getProperty("user.dir"));
         this.dataDirectory = Path.of(dataDirectory).toAbsolutePath();
         this.processGroupsFile = this.dataDirectory.resolve("ros-process-groups");
         this.maps = maps;
         this.rosGateway = gateway;
+        this.json = json;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -57,8 +65,76 @@ public class RobotProcessService {
 
     public synchronized void startCar() {
         if (alive(car)) return;
+        if (alive(mapping) || alive(navigation)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先停止建图或导航，再启动整机");
+        }
         stop(car);
+        prepareCan();
         car = launch("car", "robot_bringup start_car.launch.py visualize:=false rviz:=false");
+    }
+
+    private void prepareCan() {
+        JsonNode link = canLink();
+        if (!canConfigured(link)) {
+            String error = "配置 can0 失败，请检查 PCAN-USB 和 can0 的免密码配置权限";
+            if (canUp(link)) runCanCommand(error, "/usr/bin/sudo", "-n", IP, "link", "set", CAN_DEVICE, "down");
+            runCanCommand(error, "/usr/bin/sudo", "-n", IP, "link", "set", CAN_DEVICE, "up", "type", "can",
+                "bitrate", Integer.toString(CAN_BITRATE));
+            if (!canConfigured(canLink())) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "can0 未以 500 kbit/s 正常启用");
+            }
+        }
+        if (runCanCommand("读取 CAN 帧失败，请检查 can-utils 和 PCAN-USB", "/usr/bin/candump",
+                "-n", "1", "-T", "3000", CAN_DEVICE).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                "can0 已启用（500 kbit/s），但 3 秒内未收到 CAN 帧，请检查底盘供电和 CAN 线");
+        }
+    }
+
+    private JsonNode canLink() {
+        String output = runCanCommand("读取 can0 失败，请检查 PCAN-USB 是否连接", IP,
+            "-details", "-json", "link", "show", "dev", CAN_DEVICE);
+        JsonNode link = json.readTree(output).path(0);
+        if (!"can".equals(link.path("linkinfo").path("info_kind").asText())) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "can0 不是可配置波特率的 SocketCAN 接口");
+        }
+        return link;
+    }
+
+    private boolean canUp(JsonNode link) {
+        for (JsonNode flag : link.path("flags")) {
+            if ("UP".equals(flag.asText())) return true;
+        }
+        return false;
+    }
+
+    private boolean canConfigured(JsonNode link) {
+        JsonNode can = link.path("linkinfo").path("info_data");
+        String state = can.path("state").asText();
+        return canUp(link) && can.path("bittiming").path("bitrate").asInt() == CAN_BITRATE
+            && !List.of("BUS-OFF", "STOPPED", "SLEEPING").contains(state);
+    }
+
+    private String runCanCommand(String message, String... command) {
+        Process process = null;
+        try {
+            process = new ProcessBuilder(command).start();
+            if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, message + "：命令超时");
+            }
+            if (process.exitValue() != 0) {
+                String error = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, message + "：" + error);
+            }
+            return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+        } catch (IOException exception) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, message + "：" + exception.getMessage(), exception);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(exception);
+        } finally {
+            if (process != null && process.isAlive()) process.destroyForcibly();
+        }
     }
 
     public synchronized void stopCar() {
