@@ -1,7 +1,14 @@
 package com.inspectionrobot.web;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.client.BufferingClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -13,7 +20,12 @@ public class RosGatewayClient {
     private final RestClient client;
 
     public RosGatewayClient(@Value("${robot.gateway-url}") String url) {
-        client = RestClient.builder().baseUrl(url).build();
+        var factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(2000);
+        factory.setReadTimeout(6000);
+        // The Python HTTP server reads JSON by Content-Length. Buffer small commands, not map responses.
+        var fixedLengthPosts = new BufferingClientHttpRequestFactory(factory, (uri, method) -> method == HttpMethod.POST);
+        client = RestClient.builder().baseUrl(url).requestFactory(fixedLengthPosts).build();
     }
 
     @SuppressWarnings("unchecked")
@@ -21,7 +33,9 @@ public class RosGatewayClient {
         try {
             return client.get().uri("/internal/state").retrieve().body(Map.class);
         } catch (RestClientException exception) {
-            return Map.of("rosOnline", false, "carReady", false, "nav2Ready", false,
+            var failure = failure(exception);
+            return Map.of("gatewayStatus", failure.getStatusCode().value(), "gatewayError", failure.getReason(),
+                "rosOnline", false, "carReady", false, "nav2Ready", false,
                 "slamReady", false, "poseReady", false, "poseConfirmed", false);
         }
     }
@@ -47,12 +61,49 @@ public class RosGatewayClient {
             .body(body).retrieve().body(Map.class);
     }
 
+    @SuppressWarnings("unchecked")
     public Map<String, Object> navigation(String id) {
         return client.get().uri("/internal/navigation/{id}", id).retrieve().body(Map.class);
     }
 
-    public void cancelNavigation(String id) {
-        client.post().uri("/internal/navigation/{id}/cancel", id).retrieve().toBodilessEntity();
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> recoverNavigation(String id) {
+        return client.get().uri("/internal/navigation/{id}/recover", id).retrieve().body(Map.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> cancelNavigation(String id) {
+        return client.post().uri("/internal/navigation/{id}/cancel", id).retrieve().body(Map.class);
+    }
+
+    static ResponseStatusException failure(RestClientException error) {
+        if (error instanceof RestClientResponseException http) {
+            String detail = http.getResponseBodyAsString();
+            if (errorBody(http).get("message") instanceof String message) detail = message;
+            return new ResponseStatusException(http.getStatusCode(), detail.isBlank() ? http.getMessage() : detail, error);
+        }
+        HttpStatus status = error instanceof ResourceAccessException ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_GATEWAY;
+        return new ResponseStatusException(status, error.getMessage(), error);
+    }
+
+    static boolean missingTask(RestClientResponseException http) {
+        var body = errorBody(http);
+        return Boolean.TRUE.equals(body.get("taskMissing")) || "导航任务不存在".equals(body.get("message"));
+    }
+
+    static Map<?, ?> errorBody(RestClientResponseException http) {
+        try {
+            Map<?, ?> body = http.getResponseBodyAs(Map.class);
+            if (body != null) return body;
+        } catch (RuntimeException ignored) {
+            // The original text is retained when the upstream did not send JSON.
+        }
+        return Map.of();
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> retireNavigation(String id) {
+        return client.post().uri("/internal/navigation/{id}/retire", id).retrieve().body(Map.class);
     }
 
     public void initialPose(Object body) {

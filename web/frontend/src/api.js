@@ -22,7 +22,9 @@ export async function api(path, options = {}) {
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({ message: '请求失败' }))
-    throw new Error(error.message || error.detail || '请求失败')
+    const cause = new Error(error.message || error.detail || `请求失败（HTTP ${response.status}）`)
+    cause.status = response.status
+    throw cause
   }
   if (response.status === 204) return null
   return response.json()

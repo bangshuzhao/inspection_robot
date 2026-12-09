@@ -4,8 +4,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.session.FindByIndexNameSessionRepository;
-import org.springframework.session.Session;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,13 +22,13 @@ import java.util.Map;
 public class UserController {
     private final JdbcTemplate db;
     private final PasswordEncoder passwords;
-    private final FindByIndexNameSessionRepository<? extends Session> sessions;
+    private final UserService users;
 
     public UserController(JdbcTemplate db, PasswordEncoder passwords,
-                          FindByIndexNameSessionRepository<? extends Session> sessions) {
+                          UserService users) {
         this.db = db;
         this.passwords = passwords;
-        this.sessions = sessions;
+        this.users = users;
     }
 
     @GetMapping
@@ -46,6 +45,7 @@ public class UserController {
     }
 
     @PutMapping("/{id}")
+    @Transactional
     Map<String, Boolean> update(@PathVariable long id, @RequestBody Map<String, Object> body, Authentication user) {
         Map<String, Object> previous = db.queryForMap("SELECT username,role FROM app_user WHERE id=?", id);
         String role = body.get("role").toString();
@@ -53,11 +53,12 @@ public class UserController {
         db.update("UPDATE app_user SET role=?,enabled=? WHERE id=?",
             role, enabled ? 1 : 0, id);
         String password = (String) body.get("password");
-        if (password != null && !password.isBlank()) {
+        boolean resetPassword = password != null && !password.isBlank();
+        if (resetPassword) {
             db.update("UPDATE app_user SET password_hash=? WHERE id=?", passwords.encode(password), id);
         }
-        if (!enabled || ("ADMIN".equals(previous.get("role")) && "USER".equals(role))) {
-            sessions.findByPrincipalName(previous.get("username").toString()).keySet().forEach(sessions::deleteById);
+        if (!enabled || resetPassword || !role.equals(previous.get("role"))) {
+            users.revokeSessions(previous.get("username").toString());
         }
         log(user.getName(), "UPDATE_USER", Long.toString(id));
         return Map.of("ok", true);

@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS app_user (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS account_session_version (
+  username TEXT PRIMARY KEY REFERENCES app_user(username),
+  version INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS map_catalog (
   map_id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

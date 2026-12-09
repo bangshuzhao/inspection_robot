@@ -19,7 +19,6 @@ import java.util.Map;
 public class MapService {
     private final Path mapDirectory;
     private final JdbcTemplate db;
-    private final Yaml yaml = new Yaml();
 
     public MapService(@Value("${robot.workspace}") String workspace, JdbcTemplate db) {
         mapDirectory = Path.of(workspace, "maps");
@@ -33,7 +32,7 @@ public class MapService {
     }
 
     public Map<String, Object> get(String id) {
-        if (!id.matches("[A-Za-z0-9_-]+")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "地图名称无效");
+        if (id == null || !id.matches("[A-Za-z0-9_-]+")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "地图名称无效");
         File file = mapDirectory.resolve(id + ".yaml").toFile();
         if (!file.isFile()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "地图不存在");
         return readMap(file);
@@ -46,7 +45,7 @@ public class MapService {
 
     private Map<String, Object> readMap(File file) {
         try (FileInputStream input = new FileInputStream(file)) {
-            Map<String, Object> data = yaml.load(input);
+            Map<String, Object> data = new Yaml().load(input);
             String id = file.getName().replaceFirst("\\.yaml$", "");
             String imageName = data.get("image").toString();
             Path image = file.toPath().getParent().resolve(imageName).normalize();
@@ -68,7 +67,7 @@ public class MapService {
         get(id);
         Path image = mapDirectory.resolve(id + ".yaml");
         try (FileInputStream input = new FileInputStream(image.toFile())) {
-            Map<String, Object> data = yaml.load(input);
+            Map<String, Object> data = new Yaml().load(input);
             Path file = image.getParent().resolve(data.get("image").toString()).normalize();
             return file.toFile();
         } catch (IOException exception) {

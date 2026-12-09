@@ -88,6 +88,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .map-host { position: relative; width: 100%; height: 100%; overflow: hidden; background: #202632; }
 .map-host canvas { display: block; }
 .map-editing { cursor: crosshair; }
+.map-editing canvas, .teleop-controls button { touch-action: none; }
 .map-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; color: #fff; background: #202632e8; }
 .map-empty strong { font-size: 12px; font-weight: 600; }
 .map-empty span { color: #a9b1bf; font-size: 9px; }

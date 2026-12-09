@@ -56,7 +56,7 @@ public class RobotProcessService {
     }
 
     public synchronized void startCar() {
-        if (alive(car) && Boolean.TRUE.equals(rosGateway.state().get("carReady"))) return;
+        if (alive(car)) return;
         stop(car);
         car = launch("car", "robot_bringup start_car.launch.py visualize:=false rviz:=false");
     }
@@ -64,7 +64,7 @@ public class RobotProcessService {
     public synchronized void stopCar() {
         RuntimeException failure = null;
         try {
-            stopProcessesAndMotion(navigation, mapping);
+            stopModesAndMotion(alive(car), navigation, mapping);
         } catch (RuntimeException exception) {
             failure = exception;
         }
@@ -72,6 +72,9 @@ public class RobotProcessService {
             stop(car);
         } catch (RuntimeException exception) {
             if (failure == null) failure = exception;
+        }
+        if (!alive(car) && !alive(mapping) && !alive(navigation) && alive(gateway)) {
+            rosGateway.resetLocalization();
         }
         if (failure != null) throw failure;
         navigation = null;
@@ -82,19 +85,25 @@ public class RobotProcessService {
 
     public synchronized void startMapping() {
         requireCar();
-        stopProcessesAndMotion(navigation, mapping);
+        if (alive(mapping)) return;
+        stopModesAndMotion(navigation != null || mapping != null, navigation, mapping);
+        rosGateway.resetLocalization();
         navigation = null;
         mapping = launch("mapping", "robot_bringup mapping.launch.py");
         activeMap = null;
     }
 
     public synchronized void stopMapping() {
-        stopProcessesAndMotion(mapping);
+        if (mapping == null) return;
+        stopModesAndMotion(true, mapping);
+        rosGateway.resetLocalization();
         mapping = null;
     }
 
     public synchronized void stopNavigation() {
-        stopProcessesAndMotion(navigation);
+        if (navigation == null) return;
+        stopModesAndMotion(true, navigation);
+        rosGateway.resetLocalization();
         navigation = null;
         activeMap = null;
     }
@@ -102,7 +111,7 @@ public class RobotProcessService {
     public synchronized void startNavigation(String mapId) {
         requireCar();
         Path yaml = maps.yamlPath(mapId);
-        stopProcessesAndMotion(mapping, navigation);
+        stopModesAndMotion(mapping != null || navigation != null, mapping, navigation);
         rosGateway.resetLocalization();
         mapping = null;
         navigation = launch("navigation", "robot_bringup navigation.launch.py map:=" + quote(yaml.toString()));
@@ -134,10 +143,24 @@ public class RobotProcessService {
         return state;
     }
 
+    public synchronized void commandVelocity(double linearX, double angularZ) {
+        if (!Double.isFinite(linearX) || !Double.isFinite(angularZ)
+                || Math.abs(linearX) > 0.15 || Math.abs(angularZ) > 0.5) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "超出建图遥控速度范围");
+        }
+        if ((linearX != 0 || angularZ != 0) && !Boolean.TRUE.equals(state().get("mappingRunning"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "网页遥控仅在建图就绪时启用");
+        }
+        rosGateway.cmdVel(Map.of("linearX", linearX, "angularZ", angularZ));
+    }
+
     public synchronized void saveMap(String name) {
-        if (!name.matches("[A-Za-z0-9_-]+")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "地图名称只能包含字母、数字、下划线和短横线");
-        if (!alive(mapping)) throw new ResponseStatusException(HttpStatus.CONFLICT, "请先启动建图");
+        if (name == null || !name.matches("[A-Za-z0-9_-]+")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "地图名称只能包含字母、数字、下划线和短横线");
+        if (!Boolean.TRUE.equals(state().get("mappingRunning")))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请等待建图就绪");
         Path prefix = workspace.resolve("maps").resolve(name);
+        if (Files.exists(prefix.resolveSibling(name + ".yaml")) || Files.exists(prefix.resolveSibling(name + ".pgm")))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "同名地图已存在，请使用新名称");
         Process saver = rosCommand("map-saver", "ros2 run nav2_map_server map_saver_cli -t /map -f "
             + quote(prefix.toString()) + " --fmt pgm");
         try {
@@ -195,7 +218,7 @@ public class RobotProcessService {
         return process != null && process.isAlive();
     }
 
-    private void stopProcessesAndMotion(Process... processes) {
+    private void stopModesAndMotion(boolean confirmStop, Process... processes) {
         RuntimeException failure = null;
         for (Process process : processes) {
             try {
@@ -204,10 +227,12 @@ public class RobotProcessService {
                 if (failure == null) failure = exception;
             }
         }
-        try {
-            rosGateway.stopRobot();
-        } catch (RuntimeException exception) {
-            if (failure == null) failure = exception;
+        if (confirmStop) {
+            try {
+                rosGateway.stopRobot();
+            } catch (RuntimeException exception) {
+                if (failure == null) failure = exception;
+            }
         }
         if (failure != null) throw failure;
     }

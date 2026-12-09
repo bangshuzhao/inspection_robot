@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 const props = defineProps({
   grid: Object,
+  sourceLabel: { type: String, default: '地图' },
   pose: Object,
   points: { type: Array, default: () => [] },
   cloud: { type: Object, default: null },
@@ -11,7 +12,7 @@ const props = defineProps({
   showGlobalCostmap: { type: Boolean, default: false },
   mode: { type: String, default: 'view' },
 })
-const emit = defineEmits(['map-click'])
+const emit = defineEmits(['map-click', 'point-move'])
 const canvas = ref(null)
 const host = ref(null)
 let observer
@@ -190,8 +191,9 @@ function canvasToWorld(event) {
   const rect = canvas.value.getBoundingClientRect()
   const px = event.clientX - rect.left
   const py = event.clientY - rect.top
-  const col = Math.max(0, Math.min(props.grid.width, (px - bounds.x) / bounds.scale))
-  const row = Math.max(0, Math.min(props.grid.height, (py - bounds.y) / bounds.scale))
+  const col = (px - bounds.x) / bounds.scale
+  const row = (py - bounds.y) / bounds.scale
+  if (col < 0 || col >= props.grid.width || row <= 0 || row > props.grid.height) return null
   const gx = col * props.grid.resolution
   const gy = (props.grid.height - row) * props.grid.resolution
   const origin = props.grid.origin || { x: 0, y: 0, yaw: 0 }
@@ -218,8 +220,9 @@ function startPointDrag(event) {
 }
 
 function dragPoint(event) {
-  if (draggingPoint < 0) return
-  emit('point-move', { index: draggingPoint, point: canvasToWorld(event) })
+  if (draggingPoint < 0 || props.mode !== 'route' || !props.grid?.ready) return
+  const point = canvasToWorld(event)
+  if (point) emit('point-move', { index: draggingPoint, point })
 }
 
 function endPointDrag() {
@@ -232,7 +235,8 @@ function endPointDrag() {
 function clickMap(event) {
   if (ignoreClick) return
   if (!props.grid?.ready || props.mode === 'view') return
-  emit('map-click', canvasToWorld(event))
+  const point = canvasToWorld(event)
+  if (point) emit('map-click', point)
 }
 
 onMounted(() => {
@@ -255,7 +259,7 @@ watch(() => props.points, draw, { deep: true })
       <span>启动建图或选择地图后，地图会显示在这里</span>
     </div>
     <div v-if="grid?.ready" class="map-hud map-hud-top">
-      <span class="map-tag"><i></i> {{ mode === 'view' ? '实时地图' : mode === 'route' ? '路线编辑' : '初始定位' }}</span>
+      <span class="map-tag"><i></i> {{ mode === 'view' ? sourceLabel : mode === 'route' ? '路线编辑' : '初始定位' }}</span>
       <span v-if="cloud" :class="['cloud-status', cloud.ready ? 'matched' : 'waiting']"><i></i>{{ cloud.ready ? `MAP 配准 · ${cloud.pointCount} 点` : cloud.status === 'waiting_transform' ? '等待 TF 配准' : cloud.status === 'stale' ? '点云信号中断' : cloud.status === 'offline' ? '点云网关离线' : '等待雷达点云' }}</span>
       <span class="map-frame-tag">MAP FRAME</span>
     </div>

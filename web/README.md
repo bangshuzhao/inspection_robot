@@ -4,7 +4,9 @@
 
 ## 启动环境
 
-需要 Ubuntu 22.04、ROS 2 Humble、JDK 25、Maven、Node.js 22.12 或更新版本和 Redis。`start.sh` 会启动本机 Redis，安装锁定的前端依赖，并构建 Vue 页面与 Spring Boot 服务。
+需要 Ubuntu 22.04、ROS 2 Humble、JDK 25、Maven、Node.js 22.12 或更新版本和 Redis。首次部署需先在 ROS 工作区安装驱动依赖并完成 `colcon build`，生成 `install/local_setup.bash`。`start.sh` 默认使用 `web/` 的上一级作为工作区。每次启动会安装前端锁文件中的构建依赖，构建 Vue 页面与 Spring Boot 服务，然后复用已就绪的 Redis；默认本机 Redis 未运行时会自动启动。
+
+导航的局部、全局代价地图都使用 `spatio_temporal_voxel_layer`。在新机器上安装包清单中的运行依赖后再启动。Ubuntu 22.04 的 ROS 2 Humble 可用 `sudo apt install ros-humble-spatio-temporal-voxel-layer` 安装该插件及 OpenVDB 依赖。在加载工作区环境的终端中，用 `ros2 pkg prefix spatio_temporal_voxel_layer` 核对插件可见性。
 
 ```bash
 cd /home/ubuntu/share/yuhesen/inspection_robot/web
@@ -52,7 +54,7 @@ ROBOT_WORKSPACE=/绝对路径/inspection_robot ./start.sh
 - 初次启动时设置 `ADMIN_PASSWORD` 创建管理员；已有自定义密码不会被覆盖；若账号仍使用旧初始密码，首次升级时需设置 `ADMIN_PASSWORD` 替换。
 - 地图：保存在 ROS 工作区的 `maps/`。
 
-首次创建的 SQLite 管理员密码以该次 `ADMIN_PASSWORD` 为准；后续修改环境变量不会覆盖已创建的管理员账号。Redis 和 Web 服务仅监听本机。
+管理员已设置自定义密码后，后续直接执行 `./start.sh`。升级到带会话版本检查的构建时，用户需重新登录一次。此后普通重启沿用有效会话；重置密码、变更角色或停用账号会使该账号的旧会话失效。Web 和脚本自建的 Redis 默认监听本机；如设置 `REDIS_HOST` 或 `REDIS_PORT`，请确保对应实例可用。
 
 ## 开发文档
 
