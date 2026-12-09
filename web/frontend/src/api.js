@@ -38,7 +38,9 @@ export async function login(username, password) {
     body,
   })
   if (!response.ok) throw new Error('账号或密码不正确')
-  return response.json()
+  const user = await response.json()
+  await readCsrf()
+  return user
 }
 
 export async function imageBytes(path) {

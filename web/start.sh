@@ -7,7 +7,7 @@ JAVA_CANDIDATES=(
   "${JAVA_HOME:+$JAVA_HOME/bin/java}"
   "$(command -v java || true)"
   /usr/lib/jvm/*/bin/java
-  /tmp/inspection-robot-build/jdkroot/usr/lib/jvm/java-25-openjdk-amd64/bin/java
+  /tmp/inspection-robot-toolchain/jdk/root/usr/lib/jvm/java-25-openjdk-amd64/bin/java
 )
 JAVA_HOME=""
 for candidate in "${JAVA_CANDIDATES[@]}"; do
@@ -19,7 +19,7 @@ for candidate in "${JAVA_CANDIDATES[@]}"; do
   fi
 done
 [ -n "${JAVA_HOME:-}" ] || { echo 'JDK 25+ not found' >&2; exit 1; }
-MAVEN="$(command -v mvn || echo /tmp/inspection-robot-build/toolchain/apache-maven-3.9.11/bin/mvn)"
+MAVEN="$(command -v mvn || echo /tmp/inspection-robot-toolchain/maven/bin/mvn)"
 export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 export ROBOT_WORKSPACE

@@ -173,6 +173,8 @@ public class RobotProcessService {
                 .directory(workspace.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(logs.resolve(name + ".log").toFile()));
+            builder.environment().put("FASTRTPS_DEFAULT_PROFILES_FILE",
+                workspace.resolve("install/robot_bringup/share/robot_bringup/config/fastdds.xml").toString());
             builder.environment().put("INSPECTION_ROBOT_GROUP", marker);
             Process process = builder.start();
             processGroups.put(process.pid(), marker);

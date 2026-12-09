@@ -139,16 +139,23 @@ class RobotGateway(Node):
                          ('yesense_pub', '/'), ('camera', '/camera'),
                          ('yhs_can_control_node', '/'), ('ekf_filter_node', '/'),
                          ('cmd_vel_converter', '/')}
+            missing_nodes = sorted(name for name, namespace in car_nodes if (name, namespace) not in nodes)
+            odom_ready = now - self.last_odom_received_at < 2.5
+            cloud_ready = now - self.last_cloud_received_at < 2.5
             pose_ready = pose is not None and now - pose['receivedAt'] < 2.5
             pose_confirmed = (pose_ready and pose['source'] == '/amcl_pose'
                               and pose['receivedAt'] >= self.initial_pose_sent_at > 0)
             slam_ready = (('slam_toolbox', '/') in nodes and message is not None
                           and pose_ready and pose['source'] == '/pose')
-            car_ready = (car_nodes <= nodes and now - self.last_odom_received_at < 2.5
-                         and now - self.last_cloud_received_at < 2.5)
+            car_ready = not missing_nodes and odom_ready and cloud_ready
             result = {
                 'rosOnline': True,
                 'carReady': car_ready,
+                'carDiagnostics': {
+                    'missingNodes': missing_nodes,
+                    'wheelOdomReady': odom_ready,
+                    'pointCloudReady': cloud_ready,
+                },
                 'slamReady': slam_ready,
                 'mapReady': message is not None,
                 'mapVersion': self.map_version,

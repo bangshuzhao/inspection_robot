@@ -9,8 +9,10 @@ spring:
       mode: always
   session:
     timeout: 12h
-    redis:
-      namespace: inspection-robot:sessions
+    data:
+      redis:
+        namespace: inspection-robot:sessions
+        repository-type: indexed
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}

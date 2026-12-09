@@ -13,6 +13,16 @@ ADMIN_PASSWORD='设置你的管理员密码' ./start.sh
 
 在启动 ROS 的本机浏览器打开 `http://127.0.0.1:8080`。Web 服务只监听本机地址。
 
+FW-mid 底盘还要求 `can0` 已启用并收到车架数据。若 `ip link show can0` 显示 DOWN，按厂商 FW-mid ROS 2 手册配置 500000 bit/s：
+
+```bash
+sudo ip link set can0 type can bitrate 500000
+sudo ip link set can0 up
+candump can0
+```
+
+`candump` 能看到持续的 CAN 帧后，回到网页刷新状态；整机就绪后才可开始建图或遥控。
+
 如果 ROS 工作区放在其他位置：
 
 ```bash

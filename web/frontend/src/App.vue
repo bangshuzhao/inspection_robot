@@ -50,6 +50,17 @@ const visiblePoints = computed(() => {
 })
 const canvasMode = computed(() => view.value === 'routes' && routeEditor.value ? 'route' : mapMode.value)
 const modeLabel = computed(() => ({ STOPPED: '未启动', STARTING: '启动中', READY: '整机运行', MAPPING: '建图中', NAVIGATION: '导航模式' }[runtime.value.mode] || '连接中'))
+const carReadinessText = computed(() => {
+  if (runtime.value.carRunning) return '底盘与传感器数据正常'
+  if (runtime.value.mode !== 'STARTING') return '等待管理员启动'
+  const diagnostics = runtime.value.ros?.carDiagnostics
+  if (!diagnostics) return '等待 ROS 节点和传感器数据'
+  const waiting = []
+  if (diagnostics.missingNodes?.length) waiting.push(`ROS 节点：${diagnostics.missingNodes.join('、')}`)
+  if (!diagnostics.wheelOdomReady) waiting.push('底盘里程计：检查 CAN 链路和底盘供电')
+  if (!diagnostics.pointCloudReady) waiting.push('等待激光点云')
+  return `等待 ${waiting.join('；')}`
+})
 const taskLabel = computed(() => ({ SUBMITTED: '正在提交', RUNNING: '执行中', CANCELING: '正在取消', SUCCEEDED: '到达成功', FAILED: '导航失败', CANCELED: '已取消' }[task.value?.status] || '暂无任务'))
 const taskStatusLabel = status => ({ SUBMITTED: '正在提交', RUNNING: '执行中', CANCELING: '正在取消', SUCCEEDED: '到达成功', FAILED: '导航失败', CANCELED: '已取消' }[status] || status)
 
@@ -468,7 +479,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="stat-grid">
-          <article class="stat-card"><div class="stat-icon blue-icon">◉</div><div><small>整机状态</small><strong>{{ runtime.carRunning ? '运行中' : runtime.mode === 'STARTING' ? '启动中' : '已停止' }}</strong><em>{{ runtime.carRunning ? '底盘与传感器数据正常' : runtime.mode === 'STARTING' ? '等待 ROS 节点和传感器数据' : '等待管理员启动' }}</em></div></article>
+          <article class="stat-card"><div class="stat-icon blue-icon">◉</div><div><small>整机状态</small><strong>{{ runtime.carRunning ? '运行中' : runtime.mode === 'STARTING' ? '启动中' : '已停止' }}</strong><em>{{ carReadinessText }}</em></div></article>
           <article class="stat-card"><div class="stat-icon violet-icon">⌖</div><div><small>当前地图</small><strong>{{ runtime.activeMap || selectedMap?.name || '未选择' }}</strong><em>{{ runtime.ros?.mapReady ? '地图数据正常' : '等待地图数据' }}</em></div></article>
           <article class="stat-card"><div class="stat-icon green-icon">➤</div><div><small>机器人定位</small><strong>{{ runtime.ros?.poseConfirmed ? '已确认' : runtime.ros?.poseReady ? '定位中' : '未定位' }}</strong><em v-if="runtime.ros?.pose">X {{ runtime.ros.pose.x.toFixed(2) }} · Y {{ runtime.ros.pose.y.toFixed(2) }} m</em><em v-else>等待定位信息</em></div></article>
           <article class="stat-card"><div class="stat-icon amber-icon">◷</div><div><small>导航任务</small><strong>{{ taskLabel }}</strong><em>{{ task?.status === 'RUNNING' ? `剩余 ${Number(runtime.ros?.navigation?.distanceRemaining || 0).toFixed(1)} m` : '任务状态实时更新' }}</em></div></article>
