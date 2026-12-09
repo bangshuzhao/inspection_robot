@@ -72,6 +72,11 @@ public class RobotController {
         return gateway.cloud();
     }
 
+    @GetMapping("/robot/costmaps")
+    Map<String, Object> costmaps() {
+        return gateway.costmaps();
+    }
+
     @PostMapping("/system/start")
     @PreAuthorize("hasRole('ADMIN')")
     Map<String, Object> startCar(Authentication user) {

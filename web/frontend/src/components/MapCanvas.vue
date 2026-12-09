@@ -6,6 +6,9 @@ const props = defineProps({
   pose: Object,
   points: { type: Array, default: () => [] },
   cloud: { type: Object, default: null },
+  costmaps: { type: Object, default: () => ({}) },
+  showLocalCostmap: { type: Boolean, default: false },
+  showGlobalCostmap: { type: Boolean, default: false },
   mode: { type: String, default: 'view' },
 })
 const emit = defineEmits(['map-click'])
@@ -27,6 +30,41 @@ function worldToCanvas(point) {
     x: bounds.x + gx / props.grid.resolution * bounds.scale,
     y: bounds.y + (props.grid.height - gy / props.grid.resolution) * bounds.scale,
   }
+}
+
+function drawCostmap(ctx, costmap, global = false) {
+  if (!costmap?.ready || !costmap.data?.length) return
+  const pixels = document.createElement('canvas')
+  pixels.width = costmap.width
+  pixels.height = costmap.height
+  const pixelContext = pixels.getContext('2d')
+  const image = pixelContext.createImageData(costmap.width, costmap.height)
+  for (let row = 0; row < costmap.height; row++) {
+    for (let col = 0; col < costmap.width; col++) {
+      const value = costmap.data[(costmap.height - row - 1) * costmap.width + col]
+      if (value <= 0) continue
+      const index = (row * costmap.width + col) * 4
+      image.data[index] = global ? (value >= 99 ? 101 : 154) : (value >= 99 ? 239 : 255)
+      image.data[index + 1] = global ? (value >= 99 ? 70 : 133) : (value >= 99 ? 68 : 157)
+      image.data[index + 2] = global ? (value >= 99 ? 220 : 230) : (value >= 99 ? 76 : 62)
+      image.data[index + 3] = value >= 99 ? 225 : Math.round(45 + value * 1.15)
+    }
+  }
+  pixelContext.putImageData(image, 0, 0)
+
+  const origin = costmap.origin
+  const yaw = origin.yaw || 0
+  const topLeft = worldToCanvas({
+    x: origin.x - Math.sin(yaw) * costmap.height * costmap.resolution,
+    y: origin.y + Math.cos(yaw) * costmap.height * costmap.resolution,
+  })
+  const scale = costmap.resolution / props.grid.resolution * bounds.scale
+  ctx.save()
+  ctx.translate(topLeft.x, topLeft.y)
+  ctx.rotate(-(yaw - (props.grid.origin?.yaw || 0)))
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(pixels, 0, 0, costmap.width * scale, costmap.height * scale)
+  ctx.restore()
 }
 
 function draw() {
@@ -72,6 +110,14 @@ function draw() {
   ctx.imageSmoothingEnabled = false
   ctx.drawImage(pixels, x, y, mapWidth, mapHeight)
   ctx.imageSmoothingEnabled = true
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(x, y, mapWidth, mapHeight)
+  ctx.clip()
+  if (props.showGlobalCostmap) drawCostmap(ctx, props.costmaps.global, true)
+  if (props.showLocalCostmap) drawCostmap(ctx, props.costmaps.local)
+  ctx.restore()
 
   if (props.cloud?.ready && props.cloud.points.length) {
     ctx.save()
@@ -195,7 +241,8 @@ onMounted(() => {
   draw()
 })
 onBeforeUnmount(() => observer?.disconnect())
-watch(() => [props.grid, props.pose, props.mode, props.cloud], draw)
+watch(() => [props.grid, props.pose, props.mode, props.cloud, props.costmaps,
+  props.showLocalCostmap, props.showGlobalCostmap], draw)
 watch(() => props.points, draw, { deep: true })
 </script>
 

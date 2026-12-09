@@ -19,6 +19,9 @@ const mapName = ref('')
 const savedGrid = ref(null)
 const liveGrid = ref(null)
 const liveCloud = ref({ ready: false, status: 'waiting_cloud', pointCount: 0, points: [] })
+const liveCostmaps = ref({ local: { ready: false, status: 'waiting' }, global: { ready: false, status: 'waiting' } })
+const showLocalCostmap = ref(true)
+const showGlobalCostmap = ref(false)
 const mapMode = ref('view')
 const initialYaw = ref(0)
 const pendingPose = ref(null)
@@ -33,6 +36,7 @@ const draftPoints = ref([])
 const userForm = ref({ username: '', password: '', role: 'USER' })
 let timer
 let cloudTimer
+let costmapTimer
 let teleopTimer
 let mapVersion = -1
 
@@ -115,11 +119,29 @@ async function refreshCloud() {
     : cloud
 }
 
+async function refreshCostmaps() {
+  if (!me.value || view.value !== 'dashboard' || !runtime.value.ros?.nav2Ready || !liveMapActive()) {
+    liveCostmaps.value = { local: { ready: false, status: 'waiting' }, global: { ready: false, status: 'waiting' } }
+    return
+  }
+  const costmaps = await api('/api/robot/costmaps')
+  for (const [name, staleAfter] of [['local', 1.5], ['global', 2.5]]) {
+    const layer = costmaps[name]
+    if (layer.ready && Date.now() / 1000 - layer.receivedAt > staleAfter) {
+      costmaps[name] = { ...layer, ready: false, status: 'stale', data: [] }
+    }
+  }
+  liveCostmaps.value = costmaps
+}
+
 function startRefresh() {
   timer = setInterval(() => refresh().catch(showError), 1200)
   cloudTimer = setInterval(() => refreshCloud().catch(() => {
     liveCloud.value = { ready: false, status: 'offline', pointCount: 0, points: [] }
   }), 250)
+  costmapTimer = setInterval(() => refreshCostmaps().catch(() => {
+    liveCostmaps.value = { local: { ready: false, status: 'offline' }, global: { ready: false, status: 'offline' } }
+  }), 500)
 }
 
 async function loadWorkspace() {
@@ -145,10 +167,12 @@ async function signOut() {
   await api('/api/logout', { method: 'POST' })
   clearInterval(timer)
   clearInterval(cloudTimer)
+  clearInterval(costmapTimer)
   me.value = null
   task.value = null
   liveGrid.value = null
   liveCloud.value = { ready: false, status: 'waiting_cloud', pointCount: 0, points: [] }
+  liveCostmaps.value = { local: { ready: false, status: 'waiting' }, global: { ready: false, status: 'waiting' } }
 }
 
 function showError(cause) {
@@ -381,6 +405,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearInterval(timer)
   clearInterval(cloudTimer)
+  clearInterval(costmapTimer)
   stopTeleop()
 })
 </script>
@@ -458,8 +483,13 @@ onBeforeUnmount(() => {
                 <select v-model="selectedMapId" class="map-select" @change="selectMap"><option value="">选择地图</option><option v-for="map in maps" :key="map.id" :value="map.id">{{ map.name }}</option></select>
               </div>
             </div>
-            <div class="map-canvas-wrap"><MapCanvas :grid="visibleGrid" :pose="runtime.ros?.pose" :points="visiblePoints" :cloud="liveCloud" :mode="canvasMode" @map-click="mapClick" /></div>
-            <div class="map-legend"><span><i class="legend-robot"></i>机器人位置</span><span><i class="legend-route"></i>路线点位</span><span><i class="legend-cloud"></i>实时雷达点</span><span>{{ liveCloud.ready && liveCloud.matchScore != null ? `栅格匹配 ${Math.round(liveCloud.matchScore * 100)}%` : '栅格匹配等待中' }}</span><span class="map-source">{{ liveGrid ? 'ROS 实时地图' : selectedMap ? '已保存地图' : '等待地图' }}</span></div>
+            <div class="map-canvas-wrap"><MapCanvas :grid="visibleGrid" :pose="runtime.ros?.pose" :points="visiblePoints" :cloud="liveCloud" :costmaps="liveCostmaps" :show-local-costmap="showLocalCostmap" :show-global-costmap="showGlobalCostmap" :mode="canvasMode" @map-click="mapClick" /></div>
+            <div class="map-legend">
+              <span><i class="legend-robot"></i>机器人位置</span><span><i class="legend-route"></i>路线点位</span><span><i class="legend-cloud"></i>实时雷达点</span>
+              <button class="costmap-toggle" :class="{ selected: showLocalCostmap }" :disabled="!liveCostmaps.local.ready" :title="liveCostmaps.local.status === 'waiting_transform' ? '等待 odom 到 map 的 TF' : '显示机器人周围的局部障碍与膨胀代价'" @click="showLocalCostmap = !showLocalCostmap"><i class="legend-cost-local"></i>局部代价图 · {{ liveCostmaps.local.ready ? '实时' : liveCostmaps.local.status === 'stale' ? '数据过期' : '等待' }}</button>
+              <button class="costmap-toggle" :class="{ selected: showGlobalCostmap }" :disabled="!liveCostmaps.global.ready" title="显示全局路径规划使用的障碍与膨胀代价" @click="showGlobalCostmap = !showGlobalCostmap"><i class="legend-cost-global"></i>全局代价图 · {{ liveCostmaps.global.ready ? '实时' : liveCostmaps.global.status === 'stale' ? '数据过期' : '等待' }}</button>
+              <span>{{ liveCloud.ready && liveCloud.matchScore != null ? `栅格匹配 ${Math.round(liveCloud.matchScore * 100)}%` : '栅格匹配等待中' }}</span><span class="map-source">{{ liveGrid ? 'ROS 实时地图' : selectedMap ? '已保存地图' : '等待地图' }}</span>
+            </div>
           </section>
 
           <aside class="panel operation-panel">

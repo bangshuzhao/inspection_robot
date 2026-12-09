@@ -15,7 +15,7 @@ from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import PointCloud2
@@ -39,6 +39,8 @@ class RobotGateway(Node):
         self.lock = threading.RLock()
         self.map_message = None
         self.map_version = 0
+        self.costmap_messages = {'local': None, 'global': None}
+        self.costmap_received_at = {'local': 0, 'global': 0}
         self.pose = None
         self.initial_pose_sent_at = 0
         self.last_cloud_received_at = 0
@@ -49,8 +51,15 @@ class RobotGateway(Node):
         self.goal_handle = None
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
-        map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                              reliability=ReliabilityPolicy.RELIABLE)
         self.map_sub = self.create_subscription(OccupancyGrid, '/map', self.on_map, map_qos)
+        self.local_costmap_sub = self.create_subscription(
+            OccupancyGrid, '/local_costmap/costmap',
+            lambda message: self.on_costmap('local', message), map_qos)
+        self.global_costmap_sub = self.create_subscription(
+            OccupancyGrid, '/global_costmap/costmap',
+            lambda message: self.on_costmap('global', message), map_qos)
         self.slam_pose_sub = self.create_subscription(
             PoseWithCovarianceStamped, '/pose', lambda msg: self.on_pose(msg, '/pose'), 10)
         self.pose_sub = self.create_subscription(
@@ -66,6 +75,11 @@ class RobotGateway(Node):
         with self.lock:
             self.map_message = message
             self.map_version += 1
+
+    def on_costmap(self, name, message):
+        with self.lock:
+            self.costmap_messages[name] = message
+            self.costmap_received_at[name] = time.time()
 
     def on_pose(self, message, source):
         p = message.pose.pose
@@ -177,6 +191,45 @@ class RobotGateway(Node):
                 },
                 'data': list(message.data),
             }
+
+    def costmap_layer_data(self, message, received_at):
+        if message is None:
+            return {'ready': False, 'status': 'waiting'}
+        source_frame = message.header.frame_id.lstrip('/')
+        origin = message.info.origin
+        q = origin.orientation
+        yaw = math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
+        if source_frame == 'map':
+            x, y = origin.position.x, origin.position.y
+        else:
+            try:
+                transform = self.tf.lookup_transform(
+                    'map', source_frame, Time(), timeout=Duration(seconds=0.05)).transform
+            except TransformException:
+                return {'ready': False, 'status': 'waiting_transform', 'sourceFrame': source_frame}
+            position = transform_points(
+                np.array([[origin.position.x, origin.position.y, origin.position.z]]), transform)[0]
+            x, y = position[:2]
+            q = transform.rotation
+            yaw += math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
+        return {
+            'ready': True,
+            'status': 'ready',
+            'width': message.info.width,
+            'height': message.info.height,
+            'resolution': message.info.resolution,
+            'origin': {'x': x, 'y': y, 'yaw': yaw},
+            'sourceFrame': source_frame,
+            'receivedAt': received_at,
+            'data': list(message.data),
+        }
+
+    def costmaps_data(self):
+        with self.lock:
+            messages = dict(self.costmap_messages)
+            received_at = dict(self.costmap_received_at)
+        return {name: self.costmap_layer_data(messages[name], received_at[name])
+                for name in ('local', 'global')}
 
     def cloud_data(self):
         with self.lock:
@@ -337,6 +390,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             return
         if self.path == '/internal/robot/cloud':
             self.send_json(self.node.cloud_data())
+            return
+        if self.path == '/internal/robot/costmaps':
+            self.send_json(self.node.costmaps_data())
             return
         if self.path.startswith('/internal/navigation/'):
             task_id = self.path.rsplit('/', 1)[-1]

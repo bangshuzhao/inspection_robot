@@ -37,6 +37,11 @@ public class RosGatewayClient {
     }
 
     @SuppressWarnings("unchecked")
+    public Map<String, Object> costmaps() {
+        return client.get().uri("/internal/robot/costmaps").retrieve().body(Map.class);
+    }
+
+    @SuppressWarnings("unchecked")
     public Map<String, Object> startNavigation(Object body) {
         return client.post().uri("/internal/navigation/start").contentType(MediaType.APPLICATION_JSON)
             .body(body).retrieve().body(Map.class);

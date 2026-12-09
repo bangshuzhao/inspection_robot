@@ -101,10 +101,15 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .cloud-status i { width: 6px; height: 6px; border-radius: 50%; background: #ff7a45; box-shadow: 0 0 8px #ff7a45aa; }
 .cloud-status.waiting { color: #aab3c0; }.cloud-status.waiting i { background: #7d8795; box-shadow: none; }
 .map-frame-tag { color: #b0bac8; font-size: 8px; letter-spacing: 1px; }
-.map-legend { height: 39px; display: flex; align-items: center; gap: 17px; padding: 0 16px; color: #8e98a7; font-size: 9px; }
+.map-legend { min-height: 39px; display: flex; align-items: center; flex-wrap: wrap; gap: 9px 15px; padding: 8px 16px; color: #8e98a7; font-size: 9px; }
 .map-legend span { display: flex; align-items: center; gap: 6px; }
 .map-legend i { width: 8px; height: 8px; display: inline-block; border-radius: 50%; }
 .legend-robot { background: #16816d; box-shadow: 0 0 0 2px #16816d22; }.legend-route { background: #3979ed; }.legend-cloud { background: #ff7a45; box-shadow: 0 0 0 2px #ff7a4525; }
+.costmap-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 25px; padding: 0 7px; border: 1px solid #e4e8ee; border-radius: 6px; color: #7b8697; background: #fff; font: inherit; cursor: pointer; }
+.costmap-toggle.selected { border-color: #f0ba74; color: #a86a2a; background: #fff8ed; }
+.costmap-toggle:disabled { opacity: .55; cursor: default; }
+.map-legend .costmap-toggle i { width: 8px; height: 8px; border-radius: 2px; }
+.legend-cost-local { background: #ff9d3d; }.legend-cost-global { background: #9a85e6; }
 .map-source { margin-left: auto; color: #a1aab6; }
 
 .operation-panel { overflow: hidden; }
